@@ -1,0 +1,2 @@
+# The repo-wide "data/" rule is for crawl data; the test fixtures here are tracked.
+!tests/data/

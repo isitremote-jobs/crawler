@@ -1,0 +1,56 @@
+name: reseed
+
+# Monthly: pull storesignalhq + yc-oss again, validate boards we don't crawl yet (one request each, paced per ATS
+# host), record them in board_seeds. The daily crawl picks up the new 'ok' boards. Resumable: a run that hits the
+# time limit leaves the rest for the next run (rerun from the Actions tab to continue).
+on:
+  schedule:
+    - cron: "0 6 3 * *" # 06:00 UTC on the 3rd of each month (clear of the 01:30 crawl)
+  workflow_dispatch:
+    inputs:
+      sources:
+        description: "Comma list: storesignalhq,yc,misses"
+        default: "storesignalhq,yc,misses"
+      max_minutes:
+        description: "Stop starting new batches after N minutes"
+        default: "150"
+      budget_mb:
+        description: "Hold new boards once the projected DB passes this (free tier is 500 MB)"
+        default: "425"
+
+concurrency:
+  group: reseed
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  reseed:
+    runs-on: ubuntu-latest
+    timeout-minutes: 200
+    defaults:
+      run:
+        working-directory: worker
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          working-directory: worker
+          python-version: "3.12"
+      - run: uv sync --frozen
+      - name: Download seed boards (storesignalhq/ats-job-boards, CC BY 4.0)
+        run: |
+          mkdir -p data/seed
+          curl -fsSL --retry 3 -o data/seed/boards.csv \
+            https://raw.githubusercontent.com/storesignalhq/ats-job-boards/main/boards.csv
+          wc -l data/seed/boards.csv
+      - name: Reseed
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_PUBLISHABLE_KEY: ${{ secrets.SUPABASE_PUBLISHABLE_KEY }}
+          INGEST_SECRET: ${{ secrets.INGEST_SECRET }}
+          SOURCES: ${{ inputs.sources || 'storesignalhq,yc,misses' }}
+          MAX_MINUTES: ${{ inputs.max_minutes || '150' }}
+          BUDGET_MB: ${{ inputs.budget_mb || '425' }}
+        run: uv run python -m irw.reseed --sources "$SOURCES" --max-minutes "$MAX_MINUTES" --budget-mb "$BUDGET_MB"

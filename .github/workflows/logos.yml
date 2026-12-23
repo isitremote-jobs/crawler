@@ -1,0 +1,53 @@
+name: logos
+run-name: "logos ${{ inputs.dry_run == 'true' && '(dry run)' || '' }}"
+
+# Company logos (worker/irw/logos.py): for every hiring company without a logo, read it from the company's own
+# careers page and save the link. Weekly, so new companies get theirs; a company with none is asked again after 30 days.
+on:
+  schedule:
+    - cron: "15 9 * * 3" # Wednesdays 09:15 UTC, well after the daily crawl
+  workflow_dispatch:
+    inputs:
+      limit:
+        description: "At most N companies (0 = all without a logo)"
+        default: "0"
+      ats:
+        description: "Only these systems, comma separated (empty = all)"
+        default: ""
+      dry_run:
+        description: "Look, save nothing"
+        default: "false"
+
+concurrency:
+  group: logos
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  logos:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    defaults:
+      run:
+        working-directory: worker
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          working-directory: worker
+          python-version: "3.12"
+      - run: uv sync --frozen
+      - name: Read logos
+        env:
+          INGEST_URL: ${{ secrets.INGEST_URL }}
+          INGEST_SECRET: ${{ secrets.INGEST_SECRET }}
+          LIMIT: ${{ inputs.limit || '0' }}
+          ATS: ${{ inputs.ats }}
+          DRY: ${{ inputs.dry_run }}
+        run: |
+          args=(--limit "$LIMIT")
+          [ -n "$ATS" ] && args+=(--ats "$ATS")
+          [ "$DRY" = "true" ] && args+=(--dry-run --show)
+          uv run python -m irw.logos "${args[@]}"

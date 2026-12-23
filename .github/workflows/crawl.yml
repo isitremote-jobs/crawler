@@ -1,0 +1,98 @@
+name: crawl
+run-name: "crawl ${{ (inputs.mode || (github.event.schedule == '0 5,9,13,17,21 * * *' && 'hot') || 'full') }}" # the backup schedule below counts only full runs
+
+# Daily refresh of every seed board + aggregators into Supabase (free: GitHub Actions cron).
+on:
+  schedule:
+    - cron: "30 1 * * *" # 01:30 UTC daily: every board
+    - cron: "0 5,9,13,17,21 * * *" # hot: the 1,000 biggest boards, five times a day
+  workflow_dispatch:
+    inputs:
+      limit:
+        description: "Random sample of N seed boards (0 = all)"
+        default: "0"
+      extra:
+        description: "Extra flags, e.g. --ats greenhouse,lever"
+        default: ""
+      mode:
+        description: "full = every board (daily); hot = the 1,000 biggest boards (every 4 h, started by the hub Worker)"
+        default: "full"
+
+concurrency:
+  group: crawl
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  crawl:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    defaults:
+      run:
+        working-directory: worker
+    steps:
+      # The hub Worker's cron starts the crawl at 01:30 UTC (workflow_dispatch) because GitHub's own schedule often
+      # starts hours late or not at all (15 Dec). This schedule is now only a backup: it skips when a crawl was started
+      # or succeeded in the last 20 hours, so a day never gets two full crawls (14 Dec: that swamped the database).
+      - name: Skip if a crawl already ran today
+        id: gate
+        if: github.event.schedule == '30 1 * * *'
+        working-directory: .
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          since=$(date -u -d '20 hours ago' +%Y-%m-%dT%H:%M:%SZ)
+          n=$(gh run list -R "$GITHUB_REPOSITORY" --workflow crawl.yml --limit 20 --json databaseId,displayTitle,createdAt,status,conclusion \
+            --jq "[.[] | select(.databaseId != ${{ github.run_id }} and .displayTitle != \"crawl hot\" and .createdAt > \"$since\" and (.status != \"completed\" or .conclusion == \"success\"))] | length")
+          if [ "$n" -gt 0 ]; then
+            echo "A crawl started or succeeded since $since: skipping the backup schedule."; echo "skip=1" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@v5
+        if: steps.gate.outputs.skip != '1'
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        if: steps.gate.outputs.skip != '1'
+        with:
+          working-directory: worker
+          python-version: "3.12"
+      - run: uv sync --frozen
+        if: steps.gate.outputs.skip != '1'
+      - name: Download seed boards (storesignalhq/ats-job-boards, CC BY 4.0)
+        if: steps.gate.outputs.skip != '1'
+        run: |
+          mkdir -p data/seed
+          curl -fsSL --retry 3 -o data/seed/boards.csv \
+            https://raw.githubusercontent.com/storesignalhq/ats-job-boards/main/boards.csv
+          wc -l data/seed/boards.csv
+      - name: Crawl
+        if: steps.gate.outputs.skip != '1'
+        env:
+          # 18 Dec 2026: jobs go to Cloudflare D1 through the ingest Worker (ingest/); unset INGEST_URL = Supabase again.
+          INGEST_URL: ${{ secrets.INGEST_URL }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_PUBLISHABLE_KEY: ${{ secrets.SUPABASE_PUBLISHABLE_KEY }}
+          INGEST_SECRET: ${{ secrets.INGEST_SECRET }}
+          LIMIT: ${{ inputs.limit || '0' }}
+          EXTRA: ${{ inputs.extra || '' }}
+        run: |
+          if [ "${{ (inputs.mode || (github.event.schedule == '0 5,9,13,17,21 * * *' && 'hot') || 'full') }}" = "hot" ]; then
+            uv run python -m irw.crawl --hot 1000 --aggregator-pages 5 $EXTRA
+            exit 0
+          fi
+          # Himalayas in full on Sundays (closes expired jobs); newest 300 pages on other days.
+          PAGES=300
+          if [ "$(date -u +%u)" = "7" ]; then PAGES=0; fi
+          uv run python -m irw.crawl --limit "$LIMIT" --aggregator-pages "$PAGES" $EXTRA
+      - name: IndexNow (tell Bing, Yandex, Seznam and others about today's pages)
+        if: steps.gate.outputs.skip != '1' && (inputs.mode || (github.event.schedule == '0 5,9,13,17,21 * * *' && 'hot') || 'full') != 'hot'
+        continue-on-error: true
+        run: |
+          KEY=39ba5f5baea5550f289b9329d9977e23
+          for i in blog answers compare remote-roles remote-titles jobs-in jobs-in-cities 0 1; do curl -fsS --retry 2 "https://isitremote.com/sitemap/$i.xml"; done \
+            | grep -o '<loc>[^<]*</loc>' | sed 's/<[^>]*>//g' | head -10000 > urls.txt
+          wc -l urls.txt
+          python3 -c "import json;u=open('urls.txt').read().split();print(json.dumps({'host':'isitremote.com','key':'$KEY','keyLocation':'https://isitremote.com/$KEY.txt','urlList':u}))" > body.json
+          curl -sS -o /dev/null -w "IndexNow HTTP %{http_code}\n" -H "Content-Type: application/json; charset=utf-8" \
+            --data @body.json https://api.indexnow.org/indexnow

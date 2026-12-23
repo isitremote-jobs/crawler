@@ -1,0 +1,32 @@
+[project]
+name = "isitremote-worker"
+version = "0.1.0"
+description = "IsItRemote ingestion worker: crawl public ATS job boards, label eligibility, diff open/closed"
+requires-python = ">=3.12"
+dependencies = [
+  "httpx>=0.27",
+  "pydantic>=2.7",
+]
+
+[dependency-groups]
+dev = ["pytest>=8", "ruff>=0.6"]
+
+[tool.uv]
+package = false
+
+[tool.ruff]
+target-version = "py312"
+line-length = 120
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "ASYNC", "BLE", "S110"]
+ignore = ["E501"]  # long regex tables read better on one line
+
+[tool.ruff.lint.per-file-ignores]
+# ported as-is from an earlier in-house scraper; kept close to upstream
+"irw/core/*" = ["B", "UP", "BLE", "I"]
+"irw/sources/*" = ["B", "UP", "BLE", "I", "S110"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

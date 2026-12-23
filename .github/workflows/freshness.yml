@@ -1,0 +1,47 @@
+name: freshness
+
+# Fails loudly when the job data goes stale (worker/irw/freshness.py): no successful board crawl in 30 h, open jobs
+# down >20% day over day, or a crawl error-rate spike. Keeps one GitHub issue titled "Freshness alarm" open while
+# unhealthy and closes it when healthy. A failed run also makes GitHub email the owner. Telegram only if
+# TELEGRAM_BOT_TOKEN (secret) and TELEGRAM_OWNER_CHAT (variable) are set; otherwise it prints a dry run.
+on:
+  schedule:
+    - cron: "40 */3 * * *"
+  workflow_run:
+    workflows: [crawl]
+    types: [completed]
+  workflow_dispatch:
+
+concurrency:
+  group: freshness
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  issues: write
+  actions: write # --redispatch starts crawl.yml when the daily schedule was dropped
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: worker
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          working-directory: worker
+          python-version: "3.12"
+      - run: uv sync --frozen
+      - name: Check freshness
+        env:
+          INGEST_URL: ${{ secrets.INGEST_URL }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_PUBLISHABLE_KEY: ${{ secrets.SUPABASE_PUBLISHABLE_KEY }}
+          GH_TOKEN: ${{ github.token }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_OWNER_CHAT: ${{ secrets.TELEGRAM_OWNER_CHAT }}
+        shell: bash # -o pipefail, so tee keeps the exit code
+        run: uv run python -m irw.freshness --github --redispatch | tee -a "$GITHUB_STEP_SUMMARY"

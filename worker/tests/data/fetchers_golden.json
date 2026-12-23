@@ -1,0 +1,231 @@
+{
+ "ashby": {
+  "complete": true,
+  "count": 2,
+  "postings": [
+   {
+    "company": "Acme",
+    "employment": "FullTime",
+    "ext_id": "ab-1",
+    "location": "Hyderabad, India",
+    "posted_at": "2026-10-05T12:00:00+00:00",
+    "remote": null,
+    "title": "Machine Learning Engineer",
+    "url": "https://jobs.ashbyhq.com/acme/ab-1",
+    "workplace": "onsite"
+   },
+   {
+    "company": "Acme",
+    "employment": "Contract",
+    "ext_id": "ab-3",
+    "location": "",
+    "posted_at": null,
+    "remote": null,
+    "title": "Product Designer",
+    "url": "https://jobs.ashbyhq.com/acme/ab-3/application",
+    "workplace": null
+   }
+  ],
+  "requests": [
+   "GET /ashby ?includeCompensation=true"
+  ]
+ },
+ "greenhouse": {
+  "complete": true,
+  "count": 2,
+  "postings": [
+   {
+    "company": "Acme",
+    "employment": "",
+    "ext_id": "4001",
+    "location": "Bengaluru, India",
+    "posted_at": "2026-10-10T12:15:00+00:00",
+    "remote": null,
+    "title": "Software Engineer, New Grad",
+    "url": "https://boards.greenhouse.io/acme/jobs/4001?gh_src=abc",
+    "workplace": null
+   },
+   {
+    "company": "Acme",
+    "employment": "",
+    "ext_id": "4002",
+    "location": "Remote",
+    "posted_at": null,
+    "remote": null,
+    "title": "Remote Data Analyst Intern",
+    "url": "",
+    "workplace": null
+   }
+  ],
+  "requests": [
+   "GET /greenhouse ?content=true"
+  ]
+ },
+ "lever": {
+  "complete": true,
+  "count": 100,
+  "postings": [
+   {
+    "company": "Acme",
+    "employment": "Full-time",
+    "ext_id": "lv-0",
+    "location": "Pune, India",
+    "posted_at": "2026-10-04T08:00:00+00:00",
+    "remote": null,
+    "title": "Backend Engineer 0",
+    "url": "https://jobs.lever.co/acme/lv-0",
+    "workplace": "hybrid"
+   },
+   {
+    "company": "Acme",
+    "employment": "Full-time",
+    "ext_id": "lv-1",
+    "location": "Pune, India",
+    "posted_at": "2026-10-04T08:00:00.001000+00:00",
+    "remote": null,
+    "title": "Backend Engineer 1",
+    "url": "https://jobs.lever.co/acme/lv-1",
+    "workplace": "hybrid"
+   },
+   {
+    "company": "Acme",
+    "employment": "Full-time",
+    "ext_id": "lv-99",
+    "location": "Pune, India",
+    "posted_at": "2026-10-04T08:00:00.099000+00:00",
+    "remote": null,
+    "title": "Backend Engineer 99",
+    "url": "https://jobs.lever.co/acme/lv-99",
+    "workplace": "hybrid"
+   }
+  ],
+  "requests": [
+   "GET /lever ?mode=json"
+  ]
+ },
+ "personio": {
+  "complete": true,
+  "count": 2,
+  "postings": [
+   {
+    "company": "Acme",
+    "employment": "permanent",
+    "ext_id": "9001",
+    "location": "Munich",
+    "posted_at": null,
+    "remote": null,
+    "title": "Backend Engineer (Python)",
+    "url": "https://acme.example/job/9001",
+    "workplace": null
+   },
+   {
+    "company": "Acme",
+    "employment": "",
+    "ext_id": "9001",
+    "location": "",
+    "posted_at": null,
+    "remote": null,
+    "title": "Duplicate",
+    "url": "https://acme.example/job/9001",
+    "workplace": null
+   }
+  ],
+  "requests": [
+   "GET /personio"
+  ]
+ },
+ "recruitee": {
+  "complete": true,
+  "count": 1,
+  "postings": [
+   {
+    "company": "Acme BV",
+    "employment": "fulltime",
+    "ext_id": "77",
+    "location": "Amsterdam, Netherlands",
+    "posted_at": "2026-10-02T09:30:00+00:00",
+    "remote": null,
+    "title": "Frontend Developer",
+    "url": "https://acme.recruitee.com/o/frontend-developer",
+    "workplace": null
+   }
+  ],
+  "requests": [
+   "GET /recruitee"
+  ]
+ },
+ "smartrecruiters": {
+  "complete": true,
+  "count": 100,
+  "postings": [
+   {
+    "company": "Acme Corp",
+    "employment": "Full-time",
+    "ext_id": "sr-0",
+    "location": "Mumbai, Maharashtra, India",
+    "posted_at": "2026-10-03T10:00:00+00:00",
+    "remote": null,
+    "title": "QA Engineer 0",
+    "url": "https://jobs.smartrecruiters.com/acme/sr-0",
+    "workplace": null
+   },
+   {
+    "company": "Acme Corp",
+    "employment": "Full-time",
+    "ext_id": "sr-1",
+    "location": "Mumbai, Maharashtra, India",
+    "posted_at": "2026-10-03T10:00:00+00:00",
+    "remote": null,
+    "title": "QA Engineer 1",
+    "url": "https://jobs.smartrecruiters.com/acme/sr-1",
+    "workplace": null
+   },
+   {
+    "company": "Acme Corp",
+    "employment": "Full-time",
+    "ext_id": "sr-99",
+    "location": "Mumbai, Maharashtra, India",
+    "posted_at": "2026-10-03T10:00:00+00:00",
+    "remote": null,
+    "title": "QA Engineer 99",
+    "url": "https://jobs.smartrecruiters.com/acme/sr-99",
+    "workplace": null
+   }
+  ],
+  "requests": [
+   "GET /smartrecruiters ?limit=100&offset=0",
+   "GET /smartrecruiters ?limit=100&offset=100"
+  ]
+ },
+ "workable": {
+  "complete": true,
+  "count": 2,
+  "postings": [
+   {
+    "company": "Acme Workable",
+    "employment": "Full-time",
+    "ext_id": "WK001",
+    "location": "Gurugram, India",
+    "posted_at": "2026-10-07T00:00:00+00:00",
+    "remote": null,
+    "title": "DevOps Engineer",
+    "url": "",
+    "workplace": null
+   },
+   {
+    "company": "Acme Workable",
+    "employment": "",
+    "ext_id": "WK002",
+    "location": "Remote, Spain",
+    "posted_at": "2026-09-28T00:00:00+00:00",
+    "remote": true,
+    "title": "Intern",
+    "url": "",
+    "workplace": null
+   }
+  ],
+  "requests": [
+   "GET /workable"
+  ]
+ }
+}

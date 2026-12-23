@@ -1,0 +1,117 @@
+"""429 handling for Workable-style hosts: fail fast, cool the host down, re-queue the board once (no network)."""
+
+import asyncio
+
+import httpx
+import pytest
+
+import irw.crawl as crawl
+from irw.core.errors import SourceError
+from irw.fetchers import Board, BoardResult
+from irw.sources.http import HttpClient
+
+HOST = "apply.workable.com"
+
+
+def board(slug: str) -> Board:
+    return Board(ats="workable", slug=slug, company=slug, api_url=f"https://{HOST}/api/v1/widget/accounts/{slug}",
+                 board_url="")
+
+
+def client(handler, **kw) -> HttpClient:
+    http = HttpClient(retries=3, host_intervals={HOST: 0.0}, fail_fast_429={HOST}, **kw)
+    http.client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    return http
+
+
+def test_429_on_fail_fast_host_is_one_request_and_cools_the_host():
+    calls = []
+
+    def handler(req):
+        calls.append(req.url.path)
+        return httpx.Response(429, headers={"Retry-After": "7"})
+
+    async def go():
+        http = client(handler)
+        http.host_intervals[HOST] = http._base_intervals[HOST] = 1.0
+        loop = asyncio.get_running_loop()
+        with pytest.raises(SourceError) as exc:
+            await http.get_json(f"https://{HOST}/api/v1/widget/accounts/a")
+        assert exc.value.http_status == 429
+        assert len(calls) == 1 and http.retry_wait_s == 0  # no retries, no backoff sleep
+        assert http.rate_limited[HOST] == 1
+        assert 6.5 < http._cooldown_until[HOST] - loop.time() <= 7.0  # honours Retry-After
+        assert http.host_intervals[HOST] == 1.5  # slowed down…
+        for _ in range(10):
+            http._on_429(HOST, None)
+        assert http.host_intervals[HOST] == 4.0  # …but capped
+        for _ in range(200):
+            http._on_success(HOST)
+        assert http.host_intervals[HOST] == 1.0  # and eased back to the configured pace
+        await http.close()
+
+    asyncio.run(go())
+
+
+def test_other_hosts_still_retry_429(monkeypatch):
+    async def instant(_s):
+        return None
+
+    monkeypatch.setattr(asyncio, "sleep", instant)
+    n = []
+
+    def handler(req):
+        n.append(1)
+        return httpx.Response(429) if len(n) < 3 else httpx.Response(200, json={"ok": True})
+
+    async def go():
+        http = client(handler)
+        assert await http.get_json("https://api.lever.co/v0/postings/x") == {"ok": True}
+        assert len(n) == 3
+        await http.close()
+
+    asyncio.run(go())
+
+
+def test_rate_limited_board_is_requeued_once_then_recorded_as_busy(monkeypatch):
+    attempts: dict[str, int] = {}
+    always_busy = {"b"}
+
+    async def fake_fetch(http, b):
+        attempts[b.slug] = attempts.get(b.slug, 0) + 1
+        if b.slug in always_busy or (b.slug == "a" and attempts["a"] == 1):
+            raise SourceError("RATE_LIMIT", f"HTTP 429 for {b.api_url}", http_status=429)
+        return BoardResult([])
+
+    class FakeIngest:
+        def __init__(self):
+            self.calls = []
+
+        async def rpc(self, fn, body):
+            self.calls.append((fn, body))
+            return {"seen": 0}
+
+    monkeypatch.setitem(crawl.FETCHERS, "workable", fake_fetch)
+    ing, st = FakeIngest(), crawl.Stats()
+
+    async def go():
+        async def one(b, defer):
+            await crawl.crawl_board(b, None, ing, st, None, frozenset({3}), defer)
+        await crawl.run_lane([board("a"), board("b"), board("c")], one, 2, requeue=True)
+
+    asyncio.run(go())
+    assert attempts == {"a": 2, "b": 2, "c": 1}  # each 429'd board gets exactly one more try, at the back
+    assert st.requeued == 2 and st.ok["workable"] == 2 and st.failed["workable"] == 1 and st.done == 3
+    failed = [body for fn, body in ing.calls if fn == "board_failed"]
+    assert [f["p_key"] for f in failed] == ["workable:b"]
+    assert crawl.BUSY_ERROR.search(failed[0]["p_error"])  # busy, so never counted towards the dead-board skip
+
+
+def test_boards_refused_yesterday_are_crawled_first_whatever_their_slice():
+    boards = [board(s) for s in "abcdefghij"] + [Board(ats="lever", slug="z", company="z", api_url="x", board_url="")]
+    day = 5
+    sliced = crawl.rotate(boards, day)
+    out_of_slice = next(b for b in boards if b.ats == "workable" and b not in sliced)
+    got = crawl.rotate(boards, day, {out_of_slice.key, "lever:z"})
+    assert got[0] == out_of_slice and len(got) == len(sliced) + 1
+    assert [b.key for b in got].count("lever:z") == 1
