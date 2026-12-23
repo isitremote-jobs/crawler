@@ -62,7 +62,8 @@ async function rpc<T>(fn: string, args: Record<string, unknown>): Promise<T> {
     body: JSON.stringify(args),
   });
   if (!r.ok) throw new Error(`${fn}: ${r.status} ${(await r.text()).slice(0, 200)}`);
-  return (await r.json()) as T;
+  const body = await r.text(); // void functions (alert_sent, alert_pitched) reply with an empty body
+  return (body ? JSON.parse(body) : null) as T;
 }
 
 // Jobs live in Cloudflare D1 since 18 Dec 2026: read them through the ingest Worker (ingest/worker.js).

@@ -51,7 +51,8 @@ async function ingest<T>(fn: string, args: Record<string, unknown>): Promise<T> 
     body: JSON.stringify({ ...args, p_secret: INGEST_SECRET }),
   });
   if (!r.ok) throw new Error(`${fn}: ${r.status} ${(await r.text()).slice(0, 200)}`);
-  return (await r.json()) as T;
+  const body = await r.text(); // void functions reply with an empty body
+  return (body ? JSON.parse(body) : null) as T;
 }
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
