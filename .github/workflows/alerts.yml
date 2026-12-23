@@ -1,0 +1,53 @@
+name: Job alerts and Telegram
+
+# Daily emails and posts, moved here from the private repo on 23 Dec (free Actions minutes): job alerts,
+# "closed on you", the contact-form digest, unfinished-checkout notes and the per-country Telegram channels.
+on:
+  schedule:
+    - cron: "15 4 * * *" # 04:15 UTC daily, after the 01:30 full crawl
+  workflow_dispatch:
+
+concurrency:
+  group: alerts
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  send:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: web
+    env:
+      NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: ${{ secrets.SUPABASE_PUBLISHABLE_KEY }}
+      ALERTS_SECRET: ${{ secrets.ALERTS_SECRET }}
+      RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+      INGEST_URL: ${{ secrets.INGEST_URL }}
+      INGEST_SECRET: ${{ secrets.INGEST_SECRET }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # Public checkout product ids (they appear in every checkout link), so prices show per country.
+      - name: Price settings
+        env:
+          DODO_ENV: ${{ vars.DODO_ENV }}
+        run: printf '%s\n' "$DODO_ENV" | grep -E '^NEXT_PUBLIC_DODO_[A-Z_0-9]+=' >> "$GITHUB_ENV" || true
+      # Each step reads the database on its own: one failing must not stop the others.
+      - run: node --experimental-strip-types --no-warnings scripts/alerts.mts
+        continue-on-error: true
+      - run: node --experimental-strip-types --no-warnings scripts/closed.mts
+        continue-on-error: true
+      - run: node --experimental-strip-types --no-warnings scripts/contact.mts
+        continue-on-error: true
+      - run: node --experimental-strip-types --no-warnings scripts/checkout-nudge.mts
+        continue-on-error: true
+      - run: node --experimental-strip-types --no-warnings scripts/telegram.mts
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHANNELS: ${{ vars.TELEGRAM_CHANNELS }}

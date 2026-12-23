@@ -1,0 +1,214 @@
+// Job alert emails: for every saved search that is due (instant for members, daily or weekly), find jobs posted since the last email and
+// send one email through Resend. Run after the daily crawl by .github/workflows/alerts.yml:
+//   node --experimental-strip-types scripts/alerts.mts [--dry-run]
+// Env: NEXT_PUBLIC_SUPABASE_URL, NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY (from .env.production), ALERTS_SECRET,
+// RESEND_API_KEY (without it the run is a dry run), ALERTS_FROM (default "IsItRemote alerts <alerts@isitremote.com>"),
+// INGEST_URL + INGEST_SECRET (job search runs on Cloudflare D1 through ingest/worker.js since 18 Dec 2026).
+import { readFileSync } from "node:fs";
+import { cleanFilters, type Filters } from "../lib/filters.ts";
+import { countryShort, eligibilityText } from "../lib/facts.ts";
+import { jobPath, salaryText } from "../lib/format.ts";
+import { searchArgs } from "../lib/searchArgs.ts";
+import { ACCOUNT_KEYS as FREE_PER_DAY } from "../lib/keys.ts"; // alert emails go to free accounts (23 Dec: 2 a day)
+
+// The site's public build settings (Dodo product IDs and the founding code), so prices and checkout links in the
+// email match the site's.
+try {
+  for (const line of readFileSync(new URL("../.env.production", import.meta.url), "utf8").split("\n")) {
+    const m = /^(NEXT_PUBLIC_[A-Z0-9_]+)=(.*)$/.exec(line);
+    if (m && !process.env[m[1]]) process.env[m[1]] = m[2].trim();
+  }
+} catch {
+  // no file: prices fall back to Tier 1 and the pitch links to /pricing
+}
+const { checkoutUrl, hasPlan, pricesFor, tierFor } = await import("../lib/billing.ts");
+
+const SITE = "https://isitremote.com";
+const MAX_JOBS = 10;
+
+// member and pitched come from alert_queue since 20 Dec; an older queue leaves them out, and then nothing is pitched.
+type Due = {
+  id: number; name: string; params: Record<string, string>; frequency: "instant" | "daily" | "weekly"; unsub_token: string; last_sent_at: string; email: string;
+  user_id?: string; member?: boolean; pitched?: boolean;
+};
+/** What a free account's email adds (20 Dec): the free applies in every email, and the 7-day pass once per person. */
+type Free = { pitch: boolean; email?: string; userId?: string };
+type Row = {
+  id: number; title: string; company: string; location: string; workplace: number; worldwide: boolean; allowed: string[] | null; posted: string;
+  salary_min: number | null; salary_max: number | null; salary_cur: string | null; salary_period: string | null;
+};
+
+function env(name: string): string {
+  if (process.env[name]) return process.env[name]!;
+  try {
+    const line = readFileSync(new URL("../.env.production", import.meta.url), "utf8").split("\n").find((l) => l.startsWith(`${name}=`));
+    return line ? line.slice(name.length + 1).trim() : "";
+  } catch {
+    return "";
+  }
+}
+
+const URL_ = env("NEXT_PUBLIC_SUPABASE_URL");
+const KEY = env("NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY");
+const SECRET = process.env.ALERTS_SECRET || "";
+const RESEND = process.env.RESEND_API_KEY || "";
+const FROM = process.env.ALERTS_FROM || "IsItRemote alerts <alerts@isitremote.com>";
+const DRY = process.argv.includes("--dry-run") || !RESEND;
+
+async function rpc<T>(fn: string, args: Record<string, unknown>): Promise<T> {
+  const r = await fetch(`${URL_}/rest/v1/rpc/${fn}`, {
+    method: "POST",
+    headers: { apikey: KEY, authorization: `Bearer ${KEY}`, "content-type": "application/json" },
+    body: JSON.stringify(args),
+  });
+  if (!r.ok) throw new Error(`${fn}: ${r.status} ${(await r.text()).slice(0, 200)}`);
+  return (await r.json()) as T;
+}
+
+// Jobs live in Cloudflare D1 since 18 Dec 2026: read them through the ingest Worker (ingest/worker.js).
+const INGEST = (process.env.INGEST_URL || "").replace(/\/$/, "");
+const INGEST_SECRET = process.env.INGEST_SECRET || "";
+async function ingest<T>(fn: string, args: Record<string, unknown>): Promise<T> {
+  const r = await fetch(`${INGEST}/rpc/${fn}`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ ...args, p_secret: INGEST_SECRET }),
+  });
+  if (!r.ok) throw new Error(`${fn}: ${r.status} ${(await r.text()).slice(0, 200)}`);
+  return (await r.json()) as T;
+}
+
+const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
+
+/** The country an alert is about, and how its jobs relate to it: "open to" (remote, from=), "for people in" (near=),
+ *  "in" (located there, country=). Null for an alert with no country. */
+function place(f: Filters): { cc: string; phrase: string } | null {
+  if (f.from) return { cc: f.from, phrase: `open to ${countryShort(f.from)}` };
+  if (f.near) return { cc: f.near, phrase: `for people in ${countryShort(f.near)}` };
+  if (f.country) return { cc: f.country, phrase: `in ${countryShort(f.country)}` };
+  return null;
+}
+
+/** `count`: how many new jobs there are in all ("37", "50+"); the email lists the first MAX_JOBS. */
+export function render(due: Pick<Due, "id" | "name" | "frequency" | "unsub_token">, f: Filters, jobs: Row[], more: boolean, free: Free | null = null, count?: string) {
+  const unsub = `${SITE}/api/alerts/unsubscribe?id=${due.id}&t=${due.unsub_token}`;
+  const line = (j: Row) => {
+    const where = j.workplace === 3 && f.from ? eligibilityText(j, f.from) : j.location;
+    const pay = salaryText(j);
+    return { url: `${SITE}${jobPath(j)}`, title: j.title, sub: [j.company, where, pay].filter(Boolean).join(" · ") };
+  };
+  const items = jobs.map(line);
+  const instant = due.frequency === "instant";
+  const n = count ?? `${jobs.length}${more ? "+" : ""}`;
+  const noun = n === "1" ? "job" : "jobs";
+  const where = place(f);
+  // 20 Dec: "12 new jobs open to Malaysia today" says what's inside better than the alert's long name.
+  const subject = (instant
+    ? `Just posted: ${n} ${noun} for ${due.name}. Apply early`
+    : where
+      ? `${n} new ${noun} ${where.phrase} ${due.frequency === "weekly" ? "this week" : "today"}`
+      : `${n} new ${noun}: ${due.name}`).slice(0, 120);
+  // Free accounts: their free applies every time; the 7-day pass once, at their own country's price (lib/tiers.ts).
+  const tier = tierFor(where?.cc);
+  const passOn = Boolean(free?.pitch && hasPlan("pro_week", tier));
+  const buy = passOn ? checkoutUrl("pro_week", { origin: SITE, tier, email: free?.email, userId: free?.userId }) : null;
+  const passPrice = where ? pricesFor(tier).pro_week : null;
+  const freeLine = free ? `You can apply to ${FREE_PER_DAY} jobs a day free: open a job and press Apply.` : "";
+  const pitchLine = passOn
+    ? `Applying to more than ${FREE_PER_DAY}? The 7-day pass gives you the apply link to every job for a week${passPrice ? ` for ${passPrice}` : ""}, paid once, no renewal.`
+    : "";
+  const pitchUrl = buy ?? `${SITE}/pricing?utm_source=alert&utm_medium=email`;
+  const intro = instant
+    ? `Posted in the last few hours for "${due.name}". Early applications are often read first, so apply while it's fresh:`
+    : `New jobs for "${due.name}" since your last ${due.frequency === "weekly" ? "weekly" : "daily"} alert:`;
+  const text = [
+    intro,
+    "",
+    ...items.flatMap((i) => [`${i.title}`, `${i.sub}`, i.url, ""]),
+    more ? `More: ${SITE}/?${new URLSearchParams(f as Record<string, string>)}` : "",
+    "",
+    ...(freeLine ? [freeLine] : []),
+    ...(pitchLine ? [pitchLine, pitchUrl, ""] : freeLine ? [""] : []),
+    `Manage alerts: ${SITE}/account`,
+    `Stop this alert: ${unsub}`,
+  ].join("\n");
+  const html = `<!doctype html><html><body style="margin:0;background:#f6f1ea;font-family:-apple-system,Segoe UI,sans-serif;color:#1d1a16">
+<div style="max-width:560px;margin:0 auto;padding:28px 20px">
+<div style="font-size:13px;letter-spacing:.12em;text-transform:uppercase;color:#E8502A">IsItRemote alert</div>
+<h1 style="font-family:Georgia,serif;font-weight:500;font-size:24px;margin:6px 0 8px">${esc(due.name)}</h1>
+<p style="color:#6b6359;font-size:15px;margin:0 0 18px">${esc(intro)}</p>
+${items
+  .map(
+    (i) => `<div style="background:#fffdf9;border:1px solid #e6ddd0;border-radius:12px;padding:14px 16px;margin:0 0 10px">
+<a href="${esc(i.url)}" style="color:#1d1a16;font-weight:600;text-decoration:none;font-size:16px">${esc(i.title)}</a>
+<div style="color:#6b6359;font-size:14px;margin-top:4px">${esc(i.sub)}</div></div>`,
+  )
+  .join("\n")}
+${more ? `<p><a href="${SITE}/?${esc(new URLSearchParams(f as Record<string, string>).toString())}" style="color:#E8502A">See all new matches</a></p>` : ""}
+${freeLine && !pitchLine ? `<p style="color:#6b6359;font-size:14px;margin:16px 0 0">${esc(freeLine)}</p>` : ""}
+${pitchLine
+  ? `<div style="background:#fff4ee;border:1px solid #f2c7b5;border-radius:12px;padding:16px;margin:18px 0 0">
+<p style="margin:0 0 6px;font-size:15px">${esc(freeLine)}</p>
+<p style="margin:0 0 12px;font-size:15px;color:#4a443d">${esc(pitchLine)}</p>
+<a href="${esc(pitchUrl)}" style="display:inline-block;background:#E8502A;color:#fff;text-decoration:none;font-weight:600;padding:10px 16px;border-radius:999px;font-size:15px">Get 7 days${passPrice ? ` for ${esc(passPrice)}` : ""}</a></div>`
+  : ""}
+<p style="color:#8a8177;font-size:12px;margin-top:24px">You get this ${instant ? "as new jobs appear" : due.frequency} because you saved this search on IsItRemote.
+<a href="${SITE}/account" style="color:#8a8177">Manage alerts</a> · <a href="${esc(unsub)}" style="color:#8a8177">Stop this alert</a></p>
+</div></body></html>`;
+  return { subject, text, html, unsub, pitched: Boolean(pitchLine) };
+}
+
+async function send(to: string, mail: ReturnType<typeof render>) {
+  const r = await fetch("https://api.resend.com/emails", {
+    method: "POST",
+    headers: { authorization: `Bearer ${RESEND}`, "content-type": "application/json" },
+    body: JSON.stringify({
+      from: FROM, to, subject: mail.subject, text: mail.text, html: mail.html,
+      headers: { "List-Unsubscribe": `<${mail.unsub}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" },
+    }),
+  });
+  if (!r.ok) throw new Error(`resend ${r.status} ${(await r.text()).slice(0, 200)}`);
+}
+
+async function main() {
+  if (!URL_ || !KEY || !SECRET || !INGEST || !INGEST_SECRET)
+    throw new Error("Need NEXT_PUBLIC_SUPABASE_URL, NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY, ALERTS_SECRET, INGEST_URL and INGEST_SECRET.");
+  const due = await rpc<Due[]>("alert_queue", { p_secret: SECRET });
+  let sent = 0, empty = 0, failed = 0;
+  for (const d of due) {
+    const f = cleanFilters(d.params ?? {});
+    delete f.page;
+    f.sort = "new";
+    f.posted = d.frequency === "weekly" ? "7" : "1"; // instant: the last day, then only what's newer than the last email
+    try {
+      const res = await ingest<{ has_more: boolean; rows: Row[] }>("search_jobs", searchArgs(f, { limit: 50 }));
+      const since = new Date(d.last_sent_at).getTime();
+      const fresh = res.rows.filter((r) => new Date(r.posted).getTime() > since);
+      if (!fresh.length) {
+        empty++;
+        if (!DRY) await rpc("alert_sent", { p_secret: SECRET, p_id: d.id }); // nothing new: wait for the next window
+        continue;
+      }
+      delete f.posted;
+      // Free accounts (member === false) see their free applies; the pass is pitched in the first email only.
+      const free = d.member === false ? { pitch: d.pitched === false, email: d.email, userId: d.user_id } : null;
+      const capped = res.has_more && fresh.length === res.rows.length; // the search stopped at 50: there are more
+      const mail = render(d, f, fresh.slice(0, MAX_JOBS), fresh.length > MAX_JOBS || res.has_more, free, `${fresh.length}${capped ? "+" : ""}`);
+      if (DRY) console.log(`[dry] #${d.id} ${fresh.length} jobs${mail.pitched ? " + 7-day pass" : ""} → ${mail.subject}`);
+      else {
+        await send(d.email, mail);
+        await rpc("alert_sent", { p_secret: SECRET, p_id: d.id });
+        if (mail.pitched) await rpc("alert_pitched", { p_secret: SECRET, p_id: d.id }).catch((e) => console.error(`#${d.id} pitched: ${(e as Error).message}`));
+      }
+      sent++;
+      await new Promise((r) => setTimeout(r, 600)); // Resend allows 2 requests a second
+    } catch (e) {
+      failed++;
+      console.error(`#${d.id}: ${(e as Error).message.replace(/[^\s@"'<>]+@[^\s@"'<>]+/g, "<email>")}`); // logs are public (crawler repo)
+    }
+  }
+  console.log(`alerts: ${due.length} due, ${sent} ${DRY ? "would send" : "sent"}, ${empty} with nothing new, ${failed} failed${!RESEND ? " (no RESEND_API_KEY: dry run)" : ""}`);
+  if (failed && failed === due.length) process.exit(1);
+}
+
+if (import.meta.url === `file://${process.argv[1]}`) main().catch((e) => { console.error(e); process.exit(1); });
