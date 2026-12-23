@@ -6,6 +6,11 @@ on:
   schedule:
     - cron: "15 4 * * *" # 04:15 UTC daily, after the 01:30 full crawl
   workflow_dispatch:
+    inputs:
+      telegram:
+        description: Post to the Telegram channels too (off for a catch-up run a few hours before the daily one, so the same jobs aren't posted twice)
+        type: boolean
+        default: true
 
 concurrency:
   group: alerts
@@ -48,6 +53,7 @@ jobs:
       - run: node --experimental-strip-types --no-warnings scripts/checkout-nudge.mts
         continue-on-error: true
       - run: node --experimental-strip-types --no-warnings scripts/telegram.mts
+        if: github.event_name != 'workflow_dispatch' || inputs.telegram
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHANNELS: ${{ vars.TELEGRAM_CHANNELS }}
