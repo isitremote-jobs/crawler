@@ -52,6 +52,8 @@ jobs:
         continue-on-error: true
       - run: node --experimental-strip-types --no-warnings scripts/checkout-nudge.mts
         continue-on-error: true
+      - run: node --experimental-strip-types --no-warnings scripts/trial-reminder.mts
+        continue-on-error: true
       - run: node --experimental-strip-types --no-warnings scripts/telegram.mts
         if: github.event_name != 'workflow_dispatch' || inputs.telegram
         env:

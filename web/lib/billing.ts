@@ -117,14 +117,27 @@ export function ourProductIds(): string[] {
 /**
  * Webhooks go to every endpoint of the Dodo business (IsItRemote is a brand under Seekframe), so keep
  * only events about our products: subscription.* carry data.product_id, one-time payments list
- * data.product_cart. Subscription payment.* events carry neither and are covered by subscription.*.
+ * data.product_cart. Subscription payments (each $1 trial, first month and renewal) carry neither, only the brand:
+ * without them the sale tracking never sees a subscription sale (24 Dec).
  */
+const BRAND_ID = "brnd_0Nu0jbzolaxRMtAQylZsY"; // IsItRemote in Dodo, public
 export function isOurEvent(event: unknown, ids: string[] = ourProductIds()): boolean {
-  const data = (event as { data?: { product_id?: unknown; product_cart?: unknown } } | null)?.data;
+  const data = (event as { data?: { product_id?: unknown; product_cart?: unknown; brand_id?: unknown; subscription_id?: unknown } } | null)?.data;
   if (!data || ids.length === 0) return false;
   if (typeof data.product_id === "string" && ids.includes(data.product_id)) return true;
-  return Array.isArray(data.product_cart) &&
-    data.product_cart.some((item) => ids.includes((item as { product_id?: string })?.product_id ?? ""));
+  if (Array.isArray(data.product_cart) && data.product_cart.length > 0)
+    return data.product_cart.some((item) => ids.includes((item as { product_id?: string })?.product_id ?? ""));
+  return data.product_id == null && typeof data.subscription_id === "string" && data.brand_id === BRAND_ID;
+}
+
+/** The event as we store it. Dodo sends "product_cart": null with subscription payments, and the database function reads
+ *  the cart as a list, so a null would fail there (and Dodo would retry for days). No cart at all is fine. */
+export function eventToStore(event: unknown): unknown {
+  const e = event as { data?: Record<string, unknown> } | null;
+  if (!e?.data || e.data.product_cart !== null) return event;
+  const data = { ...e.data };
+  delete data.product_cart;
+  return { ...e, data };
 }
 
 /**
