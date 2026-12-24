@@ -1,0 +1,45 @@
+# Once a day: tell Google about the 200 newest job pages through its Indexing API, which Google offers for pages with
+# job posting data (web/scripts/index-jobs.mts). 200 a day is Google's limit. No key file: GitHub signs in to Google
+# Cloud as this repo (workload identity), and the service account behind it is an owner of the Search Console property.
+name: index-jobs
+on:
+  schedule:
+    - cron: "40 2 * * *" # 02:40 UTC, after the nightly crawl has added the day's jobs
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Count only, send nothing
+        type: boolean
+        default: true
+      limit:
+        description: Most job pages in this run (200 at most)
+        default: "200"
+concurrency:
+  group: index-jobs
+  cancel-in-progress: false
+permissions:
+  contents: read
+  id-token: write
+jobs:
+  send:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - id: google
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_PROVIDER }}
+          service_account: ${{ vars.GCP_INDEXING_ACCOUNT }}
+          token_format: access_token
+          access_token_scopes: https://www.googleapis.com/auth/indexing
+          access_token_lifetime: 900s
+      - working-directory: web
+        run: node --experimental-strip-types --no-warnings scripts/index-jobs.mts --limit "${LIMIT:-200}" $DRY
+        env:
+          LIMIT: ${{ inputs.limit }}
+          DRY: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && '--dry-run' || '' }}
+          GOOGLE_TOKEN: ${{ steps.google.outputs.access_token }}
