@@ -73,3 +73,10 @@ export function placeText(job: { location?: string | null; workplace?: number | 
   }
   return loc.length > 60 ? `${loc.slice(0, 60)}…` : loc;
 }
+
+/** A job's age for the paywall: when it was posted while that is a week or less, then that it is still open and when we
+ *  last saw it on the company's page. 24 Dec 2026: "posted 1 mo ago" sat under "the day they're posted". */
+export function jobAge(j: { posted?: string | null; first_seen: string; last_seen: string }, now = Date.now()): string {
+  const posted = j.posted || j.first_seen;
+  return now - new Date(posted).getTime() <= 7 * 86_400_000 ? `posted ${timeAgo(posted, now)}` : `still open, checked ${timeAgo(j.last_seen, now)}`;
+}

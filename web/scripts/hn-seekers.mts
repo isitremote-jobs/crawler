@@ -8,6 +8,7 @@
 // people in the US, "all" is the same). Who was already emailed: docs/marketing/outreach/hn-sent.json.
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
+import { ACCOUNT_KEYS } from "../lib/keys.ts"; // applying needs a free account since 24 Dec
 import { countryName, eligibility } from "../lib/facts.ts";
 import { jobPath, salaryText } from "../lib/format.ts";
 
@@ -456,7 +457,7 @@ export function compose(s: Seeker, jobs: Job[], label: string) {
     ...lines,
     "Two free things, if these are useful:",
     `- One email a day with only the new ${noun} you can take ${allRemote ? "from" : "in"} ${thePlace(cc)}. Turn it on here: ${alert}`,
-    "- Search, every filter, and 3 applications a day cost nothing.",
+    `- Search and every filter work without an account. With a free account you can also apply to ${ACCOUNT_KEYS} jobs a day.`,
     "",
     ...pitch,
     "",

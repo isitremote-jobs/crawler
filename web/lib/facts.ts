@@ -1,3 +1,5 @@
+import { OTHER_COUNTRIES } from "./countryNames.ts";
+
 // Labels and lookups shared by server and client code. Mirrors worker/irw facts.
 
 export const WORKPLACE: Record<number, string> = { 0: "Not stated", 1: "On-site", 2: "Hybrid", 3: "Remote" };
@@ -86,7 +88,7 @@ export const COUNTRIES: { code: string; name: string; demonym?: string }[] = [
   { code: "JP", name: "Japan" },
 ];
 export const countryName = (code?: string | null) =>
-  COUNTRIES.find((c) => c.code === (code || "").toUpperCase())?.name ?? (code || "").toUpperCase();
+  COUNTRIES.find((c) => c.code === (code || "").toUpperCase())?.name ?? OTHER_COUNTRIES[(code || "").toUpperCase()] ?? (code || "").toUpperCase();
 export const countryShort = (code?: string | null) => countryName(code).replace(/^the /, "");
 export const isKnownCountry = (code?: string | null) => COUNTRIES.some((c) => c.code === (code || "").toUpperCase());
 

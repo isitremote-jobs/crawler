@@ -6,7 +6,9 @@
 // unlimited-apply trials). Pure data and math: safe in the browser.
 // 23 Dec: cut from 3 / 5 / 10. Almost nobody reached the paywall (2 header unlock clicks in 48 h), so the
 // free taste is now one apply a day; a free account still adds more, so sign-ups keep a reason.
-export const ANON_KEYS = 1;
+// 24 Dec: most visitors applied once without an account and left. Applying now needs a free account: no
+// account means 0 keys, and the gate (/go) sends them to sign in and then straight on to the job.
+export const ANON_KEYS = 0;
 export const ACCOUNT_KEYS = 2;
 export const WELCOME_KEYS = 3;
 export const WELCOME_DAYS = 3;
@@ -19,4 +21,4 @@ export function keysPerDay(account: { createdAt: string | null } | null, now = D
 }
 
 /** One line for every sign-up box. */
-export const KEYS_PITCH = `Sign up free and get ${WELCOME_KEYS} apply keys a day for your first ${WELCOME_DAYS} days, then ${ACCOUNT_KEYS} a day, every day (${ANON_KEYS} without an account).`;
+export const KEYS_PITCH = `Sign up free and get ${WELCOME_KEYS} apply keys a day for your first ${WELCOME_DAYS} days, then ${ACCOUNT_KEYS} a day, every day.`;
