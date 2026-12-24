@@ -1,0 +1,32 @@
+# Brand outreach email, one batch at a time, by hand (web/scripts/outreach.mts). The batch (JSON, at most 20 messages) is
+# the secret OUTREACH_BATCH, because this repo and its logs are public: set it, dry run, send, then delete it.
+name: outreach
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Check the batch only, send nothing
+        type: boolean
+        default: true
+concurrency:
+  group: outreach
+  cancel-in-progress: false
+permissions:
+  contents: read
+jobs:
+  send:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: |
+          [ -n "$BATCH" ] || { echo "No OUTREACH_BATCH secret set."; exit 1; }
+          printf '%s' "$BATCH" > "$RUNNER_TEMP/batch.json"
+          node --experimental-strip-types --no-warnings web/scripts/outreach.mts "$RUNNER_TEMP/batch.json" --quiet $DRY
+        env:
+          BATCH: ${{ secrets.OUTREACH_BATCH }}
+          DRY: ${{ inputs.dry_run && '--dry-run' || '' }}
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
