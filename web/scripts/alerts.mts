@@ -21,7 +21,7 @@ try {
 } catch {
   // no file: prices fall back to Tier 1 and the pitch links to /pricing
 }
-const { checkoutUrl, hasPlan, pricesFor, tierFor } = await import("../lib/billing.ts");
+const { checkoutUrl, hasPlan, pricesFor, starterPlan, starterTerms, tierFor } = await import("../lib/billing.ts");
 
 const SITE = "https://isitremote.com";
 const MAX_JOBS = 10;
@@ -110,13 +110,18 @@ export function render(due: Pick<Due, "id" | "name" | "frequency" | "unsub_token
       ? `${n} new ${noun} ${where.phrase} ${due.frequency === "weekly" ? "this week" : "today"}`
       : `${n} new ${noun}: ${due.name}`).slice(0, 120);
   // Free accounts: their free applies every time; the 7-day pass once, at their own country's price (lib/tiers.ts).
+  // 24 Dec: Tier 1 gets the $1 trial instead, always with what it renews at. Without a known country the email names no
+  // price, so it can only offer the one that never renews.
   const tier = tierFor(where?.cc);
-  const passOn = Boolean(free?.pitch && hasPlan("pro_week", tier));
-  const buy = passOn ? checkoutUrl("pro_week", { origin: SITE, tier, email: free?.email, userId: free?.userId }) : null;
-  const passPrice = where ? pricesFor(tier).pro_week : null;
+  const starter = where ? starterPlan(tier) : "pro_week";
+  const passOn = Boolean(free?.pitch && starter && (where || hasPlan("pro_week", tier)));
+  const buy = passOn && starter ? checkoutUrl(starter, { origin: SITE, tier, email: free?.email, userId: free?.userId }) : null;
+  const passPrice = where && starter ? pricesFor(tier)[starter] : null;
   const freeLine = free ? `You can apply to ${FREE_PER_DAY} jobs a day free: open a job and press Apply.` : "";
   const pitchLine = passOn
-    ? `Applying to more than ${FREE_PER_DAY}? The 7-day pass gives you the apply link to every job for a week${passPrice ? ` for ${passPrice}` : ""}, paid once, no renewal.`
+    ? starter === "pro_trial"
+      ? `Applying to more than ${FREE_PER_DAY}? Get the apply link to every job. ${starterTerms(starter, tier)}`
+      : `Applying to more than ${FREE_PER_DAY}? The 7-day pass gives you the apply link to every job for a week${passPrice ? ` for ${passPrice}` : ""}, paid once, no renewal.`
     : "";
   const pitchUrl = buy ?? `${SITE}/pricing?utm_source=alert&utm_medium=email`;
   const intro = instant

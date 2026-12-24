@@ -5,7 +5,7 @@
 import { tierOf, type Tier } from "./tiers.ts";
 
 export type { Tier };
-export type Plan = "pro_week" | "pro_monthly" | "pro_quarterly" | "pro_pass" | "pro_yearly" | "featured" | "sponsor";
+export type Plan = "pro_week" | "pro_trial" | "pro_monthly" | "pro_quarterly" | "pro_pass" | "pro_yearly" | "featured" | "sponsor";
 
 const MODE = (process.env.NEXT_PUBLIC_DODO_MODE || "soon") as "soon" | "test" | "live";
 
@@ -18,6 +18,9 @@ const PRODUCTS: Record<Plan, Record<Tier, string>> = {
     t2: process.env.NEXT_PUBLIC_DODO_PRO_WEEK_T2 || "",
     t3: process.env.NEXT_PUBLIC_DODO_PRO_WEEK_T3 || "",
   },
+  // 24 Dec: the monthly membership with a first week for $1 (a Dodo paid trial: 7 days, then the monthly price until
+  // cancelled). Tier 1 only; the other tiers keep their one-time 7-day pass.
+  pro_trial: { usd: process.env.NEXT_PUBLIC_DODO_PRO_TRIAL || "", inr: "", t2: "", t3: "" },
   pro_monthly: {
     usd: process.env.NEXT_PUBLIC_DODO_PRO_MONTHLY || "",
     inr: process.env.NEXT_PUBLIC_DODO_PRO_MONTHLY_INR || "",
@@ -47,10 +50,10 @@ const PRODUCTS: Record<Plan, Record<Tier, string>> = {
 // List prices per tier (lib/tiers.ts). Tier 1 keeps the full price. In every tier quarterly is about two months
 // and yearly about five months of that tier's monthly, as in Tier 1. Employer products (featured, sponsor) are USD only.
 export const PRICES: Record<Tier, Record<Plan, string>> = {
-  usd: { pro_week: "$3", pro_monthly: "$15", pro_quarterly: "$29", pro_pass: "$29", pro_yearly: "$79", featured: "$49", sponsor: "$29" },
-  inr: { pro_week: "₹99", pro_monthly: "₹399", pro_quarterly: "₹799", pro_pass: "₹799", pro_yearly: "₹1,999", featured: "$49", sponsor: "$29" },
-  t2: { pro_week: "$2", pro_monthly: "$8", pro_quarterly: "$16", pro_pass: "$29", pro_yearly: "$42", featured: "$49", sponsor: "$29" },
-  t3: { pro_week: "$1.50", pro_monthly: "$5", pro_quarterly: "$10", pro_pass: "$29", pro_yearly: "$25", featured: "$49", sponsor: "$29" },
+  usd: { pro_week: "$3", pro_trial: "$1", pro_monthly: "$15", pro_quarterly: "$29", pro_pass: "$29", pro_yearly: "$79", featured: "$49", sponsor: "$29" },
+  inr: { pro_week: "₹99", pro_trial: "$1", pro_monthly: "₹399", pro_quarterly: "₹799", pro_pass: "₹799", pro_yearly: "₹1,999", featured: "$49", sponsor: "$29" },
+  t2: { pro_week: "$2", pro_trial: "$1", pro_monthly: "$8", pro_quarterly: "$16", pro_pass: "$29", pro_yearly: "$42", featured: "$49", sponsor: "$29" },
+  t3: { pro_week: "$1.50", pro_trial: "$1", pro_monthly: "$5", pro_quarterly: "$10", pro_pass: "$29", pro_yearly: "$25", featured: "$49", sponsor: "$29" },
 };
 
 /** The tier a visitor from `country` is sold: their own once its products exist in Dodo, Tier 1 until then. */
@@ -61,6 +64,8 @@ export function tierFor(country: string | null | undefined): Tier {
 
 /** The product sold for a plan in a tier: the tier's own, else Tier 1's. */
 function productFor(plan: Plan, tier: Tier): string {
+  // The trial renews at the Tier 1 monthly price, so it is never a fallback for a cheaper country.
+  if (plan === "pro_trial") return PRODUCTS.pro_trial[tier];
   return PRODUCTS[plan][tier] || PRODUCTS[plan].usd;
 }
 
@@ -74,6 +79,19 @@ export function pricesFor(tier: Tier): Record<Plan, string> {
 /** True when this plan has a product to sell in this tier (its own or Tier 1's). */
 export function hasPlan(plan: Plan, tier: Tier = "usd"): boolean {
   return Boolean(productFor(plan, tier));
+}
+
+/** The small first purchase in a tier: the $1 trial where it is sold, else the 7-day pass, else none. */
+export function starterPlan(tier: Tier): "pro_trial" | "pro_week" | null {
+  return hasPlan("pro_trial", tier) ? "pro_trial" : hasPlan("pro_week", tier) ? "pro_week" : null;
+}
+
+/** What a starter plan costs and when it charges again, for the line next to every button that sells it. */
+export function starterTerms(plan: "pro_trial" | "pro_week", tier: Tier): string {
+  const p = pricesFor(tier);
+  return plan === "pro_trial"
+    ? `${p.pro_trial} today for 7 days, then ${p.pro_monthly} a month until you cancel. Cancel in the first 7 days and you pay nothing more. Tax is added where it applies.`
+    : `${p.pro_week} for 7 days, paid once, no renewal.`;
 }
 
 /** Which plan a Dodo product ID belongs to (for showing a member their plan). */
@@ -140,7 +158,7 @@ export function billingMode() {
 /** Dodo hosted checkout URL, or null while the store isn't open. */
 export function checkoutUrl(
   plan: Plan,
-  opts: { origin: string; tier?: Tier; email?: string | null; userId?: string | null },
+  opts: { origin: string; tier?: Tier; email?: string | null; userId?: string | null; checkoutId?: string | null },
 ): string | null {
   if (MODE === "soon") return null;
   const product = productFor(plan, opts.tier ?? "usd");
@@ -149,7 +167,9 @@ export function checkoutUrl(
   const q = new URLSearchParams({ quantity: "1", redirect_url: `${opts.origin}/thanks?plan=${plan}` });
   if (opts.email) q.set("email", opts.email);
   if (opts.userId) q.set("metadata_user_id", opts.userId);
-  if (FOUNDING.code && plan !== "featured" && plan !== "sponsor") q.set("showDiscounts", "true");
+  // Comes back in the webhook, so a payment can be matched to the visit and source it started from.
+  if (opts.checkoutId) q.set("metadata_checkout_id", opts.checkoutId);
+  if (FOUNDING.code && plan !== "pro_trial" && plan !== "featured" && plan !== "sponsor") q.set("showDiscounts", "true");
   return `https://${host}/buy/${product}?${q.toString()}`;
 }
 
@@ -192,4 +212,12 @@ export async function verifyWebhook(
     const [version, sig] = part.split(",");
     return version === "v1" && Boolean(sig) && safeEqual(sig, mac);
   });
+}
+
+/** Plans a job seeker can buy (the employer products have their own pages). */
+export const MEMBER_PLANS: Plan[] = ["pro_trial", "pro_week", "pro_monthly", "pro_quarterly", "pro_yearly"];
+
+/** Our own link to checkout: app/checkout/[plan]/route.ts counts it, then sends the person to Dodo. */
+export function checkoutPath(plan: Plan, tier: Tier): string | null {
+  return MODE === "soon" || !hasPlan(plan, tier) ? null : `/checkout/${plan}?tier=${tier}`;
 }

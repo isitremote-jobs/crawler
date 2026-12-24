@@ -43,6 +43,7 @@ async function rpc<T>(fn: string, args: Record<string, unknown>): Promise<T> {
 
 const NAMES: Record<string, string> = {
   pro_week: "7-day pass",
+  pro_trial: "7-day trial",
   pro_monthly: "monthly membership",
   pro_quarterly: "3-month membership",
   pro_pass: "pass",
@@ -55,8 +56,9 @@ export function renderNudge(d: Pick<Due, "user_id" | "token" | "plan" | "tier">)
   const unsub = `${SITE}/api/alerts/unsubscribe?kind=checkout${d.user_id ? `&u=${d.user_id}` : ""}&t=${d.token}`;
   const why = d.user_id ? "you started a checkout on isitremote.com while signed in" : "you gave this email at checkout on isitremote.com";
   const name = NAMES[d.plan] ?? "membership";
-  const price = PRICES[d.tier ?? "usd"]?.[d.plan] ?? PRICES.usd[d.plan];
-  const link = `${SITE}/unlock`;
+  const listed = PRICES[d.tier ?? "usd"]?.[d.plan] ?? PRICES.usd[d.plan];
+  const price = d.plan === "pro_trial" ? `${listed} for 7 days, then ${PRICES.usd.pro_monthly} a month` : listed;
+  const link = `${SITE}/unlock?utm_source=checkout-email`;
   const subject = `Your IsItRemote checkout didn't go through`;
   const lines = [
     `You opened checkout for the ${name} (${price}) but it wasn't finished.`,

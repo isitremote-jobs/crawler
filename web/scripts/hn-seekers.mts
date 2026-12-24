@@ -16,7 +16,7 @@ for (const line of readFileSync(new URL("../.env.production", import.meta.url), 
   const m = /^(NEXT_PUBLIC_[A-Z0-9_]+)=(.*)$/.exec(line);
   if (m && !process.env[m[1]]) process.env[m[1]] = m[2].trim();
 }
-const { FOUNDING, pricesFor, tierFor } = await import("../lib/billing.ts");
+const { FOUNDING, pricesFor, starterPlan, starterTerms, tierFor } = await import("../lib/billing.ts");
 
 const SITE = "https://isitremote.com";
 const FROM = "IsItRemote team <hello@isitremote.com>";
@@ -419,7 +419,8 @@ const thePlace = (cc: string) => (cc === "PS" ? "Palestine" : countryName(cc) ==
 
 export function compose(s: Seeker, jobs: Job[], label: string) {
   const cc = s.cc!;
-  const p = pricesFor(tierFor(cc)); // the same price the pricing page shows them (lib/tiers.ts)
+  const tier = tierFor(cc);
+  const p = pricesFor(tier); // the same price the pricing page shows them (lib/tiers.ts)
   const allRemote = jobs.every((j) => j.workplace === 3);
   const noun = `${label} jobs`;
   const subject = `3 open ${noun} you can take ${allRemote ? "from" : "in"} ${thePlace(cc)}`;
@@ -444,7 +445,7 @@ export function compose(s: Seeker, jobs: Job[], label: string) {
           `- Founding price: the first ${FOUNDING.spots} members get ${FOUNDING.off}% off and keep it for as long as they stay. That's ${off(p.pro_monthly)} a month instead of ${p.pro_monthly}, or ${off(p.pro_yearly)} for a whole year instead of ${p.pro_yearly}. Code ${FOUNDING.code} at checkout; it stops working after ${FOUNDING.spots} uses.`,
         ]
       : []),
-    `- Not sure yet? 7 days for ${p.pro_week}, paid once, no renewal. Cancel any time, and a refund within 14 days if it doesn't work as described.`,
+    `- Not sure yet? ${starterTerms(starterPlan(tier) ?? "pro_week", tier)} You can get a refund within 14 days if it doesn't work as described.`,
     `${SITE}/pricing?${UTM}`,
   ];
   const text = [
