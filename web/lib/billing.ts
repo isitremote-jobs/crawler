@@ -2,6 +2,7 @@
 // NEXT_PUBLIC_DODO_MODE: "soon" = no checkout yet (waitlist), "test" = Dodo test checkout, "live" = real.
 // Product IDs are public (they appear in the checkout URL).
 
+import { sees29, testRuns } from "./priceTest.ts";
 import { tierOf, type Tier } from "./tiers.ts";
 
 export type { Tier };
@@ -17,34 +18,38 @@ const PRODUCTS: Record<Plan, Record<Tier, string>> = {
     inr: process.env.NEXT_PUBLIC_DODO_PRO_WEEK_INR || "",
     t2: process.env.NEXT_PUBLIC_DODO_PRO_WEEK_T2 || "",
     t3: process.env.NEXT_PUBLIC_DODO_PRO_WEEK_T3 || "",
+    us29: "",
   },
   // 24 Dec: the monthly membership with a first week for $1 (a Dodo paid trial: 7 days, then the monthly price until
   // cancelled). Tier 1 only; the other tiers keep their one-time 7-day pass.
-  pro_trial: { usd: process.env.NEXT_PUBLIC_DODO_PRO_TRIAL || "", inr: "", t2: "", t3: "" },
+  pro_trial: { usd: process.env.NEXT_PUBLIC_DODO_PRO_TRIAL || "", inr: "", t2: "", t3: "", us29: process.env.NEXT_PUBLIC_DODO_PRO_TRIAL_US29 || "" },
   pro_monthly: {
     usd: process.env.NEXT_PUBLIC_DODO_PRO_MONTHLY || "",
     inr: process.env.NEXT_PUBLIC_DODO_PRO_MONTHLY_INR || "",
     t2: process.env.NEXT_PUBLIC_DODO_PRO_MONTHLY_T2 || "",
     t3: process.env.NEXT_PUBLIC_DODO_PRO_MONTHLY_T3 || "",
+    us29: process.env.NEXT_PUBLIC_DODO_PRO_MONTHLY_US29 || "",
   },
   pro_quarterly: {
     usd: process.env.NEXT_PUBLIC_DODO_PRO_QUARTERLY || "",
     inr: process.env.NEXT_PUBLIC_DODO_PRO_QUARTERLY_INR || "",
     t2: process.env.NEXT_PUBLIC_DODO_PRO_QUARTERLY_T2 || "",
     t3: process.env.NEXT_PUBLIC_DODO_PRO_QUARTERLY_T3 || "",
+    us29: "",
   },
   // No longer sold (replaced by quarterly on 14 Dec 2026); kept so payments for it are still recognised.
   // The 3-month pass is a one-time payment; its IDs are also listed in the database (private.settings 'pass_products').
-  pro_pass: { usd: process.env.NEXT_PUBLIC_DODO_PRO_PASS || "", inr: process.env.NEXT_PUBLIC_DODO_PRO_PASS_INR || "", t2: "", t3: "" },
+  pro_pass: { usd: process.env.NEXT_PUBLIC_DODO_PRO_PASS || "", inr: process.env.NEXT_PUBLIC_DODO_PRO_PASS_INR || "", t2: "", t3: "", us29: "" },
   pro_yearly: {
     usd: process.env.NEXT_PUBLIC_DODO_PRO_YEARLY || "",
     inr: process.env.NEXT_PUBLIC_DODO_PRO_YEARLY_INR || "",
     t2: process.env.NEXT_PUBLIC_DODO_PRO_YEARLY_T2 || "",
     t3: process.env.NEXT_PUBLIC_DODO_PRO_YEARLY_T3 || "",
+    us29: "",
   },
-  featured: { usd: process.env.NEXT_PUBLIC_DODO_FEATURED || "", inr: "", t2: "", t3: "" },
+  featured: { usd: process.env.NEXT_PUBLIC_DODO_FEATURED || "", inr: "", t2: "", t3: "", us29: "" },
   // 20 Dec: a sponsor slot for a product (lib/sponsors.ts), one-time, 30 days. Filled by hand after payment.
-  sponsor: { usd: process.env.NEXT_PUBLIC_DODO_SPONSOR || "", inr: "", t2: "", t3: "" },
+  sponsor: { usd: process.env.NEXT_PUBLIC_DODO_SPONSOR || "", inr: "", t2: "", t3: "", us29: "" },
 };
 
 // List prices per tier (lib/tiers.ts). Tier 1 keeps the full price. In every tier quarterly is about two months
@@ -54,11 +59,24 @@ export const PRICES: Record<Tier, Record<Plan, string>> = {
   inr: { pro_week: "₹99", pro_trial: "$1", pro_monthly: "₹399", pro_quarterly: "₹799", pro_pass: "₹799", pro_yearly: "₹1,999", featured: "$49", sponsor: "$29" },
   t2: { pro_week: "$2", pro_trial: "$1", pro_monthly: "$8", pro_quarterly: "$16", pro_pass: "$29", pro_yearly: "$42", featured: "$49", sponsor: "$29" },
   t3: { pro_week: "$1.50", pro_trial: "$1", pro_monthly: "$5", pro_quarterly: "$10", pro_pass: "$29", pro_yearly: "$25", featured: "$49", sponsor: "$29" },
+  // The price test. Yearly stays $79 for both groups, so only the monthly price differs; the 3-month plan is left out
+  // (hasPlan), because it costs $29, the same as one month here.
+  us29: { pro_week: "$3", pro_trial: "$1", pro_monthly: "$29", pro_quarterly: "$29", pro_pass: "$29", pro_yearly: "$79", featured: "$49", sponsor: "$29" },
 };
 
-/** The tier a visitor from `country` is sold: their own once its products exist in Dodo, Tier 1 until then. */
-export function tierFor(country: string | null | undefined): Tier {
+/** True while half of new US visitors are shown $29 a month (lib/priceTest.ts). */
+export const PRICE_TEST = MODE !== "soon" && testRuns({
+  monthly: process.env.NEXT_PUBLIC_DODO_PRO_MONTHLY_US29,
+  trial: process.env.NEXT_PUBLIC_DODO_PRO_TRIAL_US29,
+  trial15: process.env.NEXT_PUBLIC_DODO_PRO_TRIAL,
+  off: process.env.NEXT_PUBLIC_DODO_PRICE_TEST,
+});
+
+/** The tier a visitor from `country` is sold: their own once its products exist in Dodo, Tier 1 until then. With their
+ *  cookies, also the price test's group; on a page use lib/visitorTier.ts. */
+export function tierFor(country: string | null | undefined, cookies?: string | null): Tier {
   const t = tierOf(country);
+  if (t === "usd" && PRICE_TEST && sees29(cookies)) return "us29";
   return t === "usd" || PRODUCTS.pro_monthly[t] ? t : "usd";
 }
 
@@ -66,6 +84,7 @@ export function tierFor(country: string | null | undefined): Tier {
 function productFor(plan: Plan, tier: Tier): string {
   // The trial renews at the Tier 1 monthly price, so it is never a fallback for a cheaper country.
   if (plan === "pro_trial") return PRODUCTS.pro_trial[tier];
+  if (tier === "us29" && (plan === "pro_monthly" || plan === "pro_quarterly")) return PRODUCTS[plan].us29;
   return PRODUCTS[plan][tier] || PRODUCTS[plan].usd;
 }
 
@@ -155,6 +174,13 @@ export function monthlyEquivalent(price: string, months: number): string {
   const sym = price.replace(/[0-9.,]+$/, "");
   const n = Number(price.replace(/[^0-9.]/g, "")) / months;
   return `${sym}${sym === "₹" ? Math.round(n) : n.toFixed(2)}`;
+}
+
+/** How many months of the monthly plan a year's membership costs, to the nearest month ("12 months for the price of about 5"). */
+export function yearInMonths(tier: Tier): number {
+  const p = pricesFor(tier);
+  const num = (x: string) => Number(x.replace(/[^0-9.]/g, ""));
+  return Math.round(num(p.pro_yearly) / num(p.pro_monthly));
 }
 
 /** The founding-price monthly in a tier: the code's discount off that tier's monthly price ("$9", "₹239.40"). */

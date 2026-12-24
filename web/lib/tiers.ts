@@ -5,10 +5,12 @@
 //        Malaysia, Thailand, South Africa
 //   t3   lower-middle and low income: South and Southeast Asia, Africa, Egypt, Ukraine, poorer Latin America
 //   inr  India: its own rupee products (since 14 Dec)
+//   us29 Tier 1 with the monthly membership at $29, for half of new US visitors (lib/priceTest.ts, 24 Dec); never
+//        picked from a country, only by lib/billing.ts tierFor
 // Each tier is its own set of Dodo products (lib/billing.ts). A tier whose products are not set yet falls back to
 // Tier 1, so prices on the site always match the checkout. Pure data: safe in the browser (components/UnlockButton.tsx).
 
-export type Tier = "usd" | "inr" | "t2" | "t3";
+export type Tier = "usd" | "inr" | "t2" | "t3" | "us29";
 
 const T2 = new Set(
   (

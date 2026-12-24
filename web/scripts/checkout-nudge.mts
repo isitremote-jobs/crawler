@@ -57,8 +57,9 @@ export function renderNudge(d: Pick<Due, "user_id" | "token" | "plan" | "tier">)
   const why = d.user_id ? "you started a checkout on isitremote.com while signed in" : "you gave this email at checkout on isitremote.com";
   const name = NAMES[d.plan] ?? "membership";
   const listed = PRICES[d.tier ?? "usd"]?.[d.plan] ?? PRICES.usd[d.plan];
-  const price = d.plan === "pro_trial" ? `${listed} for 7 days, then ${PRICES.usd.pro_monthly} a month` : listed;
-  const link = `${SITE}/unlock?utm_source=checkout-email`;
+  const price = d.plan === "pro_trial" ? `${listed} for 7 days, then ${PRICES[d.tier ?? "usd"].pro_monthly} a month` : listed;
+  // Opened on another device, the page still shows the price this email names (lib/priceTest.ts).
+  const link = `${SITE}/unlock?utm_source=checkout-email${d.tier === "us29" ? "&pg=29x" : !d.tier || d.tier === "usd" ? "&pg=15x" : ""}`;
   const subject = `Your IsItRemote checkout didn't go through`;
   const lines = [
     `You opened checkout for the ${name} (${price}) but it wasn't finished.`,
@@ -71,7 +72,7 @@ export function renderNudge(d: Pick<Due, "user_id" | "token" | "plan" | "tier">)
 <p style="margin:0 0 14px">${esc(lines[0])}</p>
 <p style="margin:0 0 14px">${esc(lines[1])}</p>
 <p style="margin:0 0 18px">${esc(lines[2])}</p>
-<p style="margin:0 0 22px"><a href="${link}" style="background:#E8502A;color:#fff;text-decoration:none;padding:11px 18px;border-radius:10px;display:inline-block;font-weight:600">Finish checkout</a></p>
+<p style="margin:0 0 22px"><a href="${esc(link)}" style="background:#E8502A;color:#fff;text-decoration:none;padding:11px 18px;border-radius:10px;display:inline-block;font-weight:600">Finish checkout</a></p>
 <p style="margin:0 0 14px;color:#6b6359">Your free apply keys still refill every day either way.</p>
 <p style="color:#8a8177;font-size:12px;margin-top:24px">You get this once because ${why}.
 <a href="${esc(unsub)}" style="color:#8a8177">Stop these emails</a></p>
