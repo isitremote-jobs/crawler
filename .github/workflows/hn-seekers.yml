@@ -1,0 +1,66 @@
+# One email to each person in Hacker News' monthly "Who wants to be hired?" thread: 3 open jobs for their skills
+# and country, the free daily alert, the founding price (web/scripts/hn-seekers.mts). Runs every day and sends a
+# small batch from hello@isitremote.com until the newest thread is done; a new month's thread is picked up by itself.
+# Nobody is written to twice: docs/marketing/outreach/hn-sent.json (HN comment ids and SHA-256 hashes, no addresses)
+# is committed after every run. Moved here from the private repo on 24 Dec (free Actions minutes).
+# The log shows counts only; never run it with show > 0 here, because public run logs are readable by anyone.
+name: hn-seekers
+on:
+  schedule:
+    - cron: "10 13 * * *" # 13:10 UTC: morning in the Americas, afternoon in Europe, evening in India
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Count only, send nothing
+        type: boolean
+        default: true
+      limit:
+        description: Most emails in this run
+        default: "60"
+      thread:
+        description: HN thread id (empty = the newest)
+        default: ""
+      countries:
+        description: Empty = everyone outside the US. "US" adds people in the US
+        default: ""
+concurrency:
+  group: hn-seekers
+  cancel-in-progress: false
+permissions:
+  contents: write
+jobs:
+  send:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # The script reads the site's public build settings (prices, founding code) from web/.env.production.
+      - name: Price settings
+        env:
+          DODO_ENV: ${{ vars.DODO_ENV }}
+          FOUNDING_CODE: ${{ secrets.FOUNDING_CODE }}
+        run: |
+          printf '%s\n' "$DODO_ENV" | grep -E '^NEXT_PUBLIC_DODO_[A-Z_0-9]+=' > web/.env.production || true
+          [ -n "$FOUNDING_CODE" ] && printf 'NEXT_PUBLIC_FOUNDING_CODE=%s\n' "$FOUNDING_CODE" >> web/.env.production || true
+      - working-directory: web
+        run: node --experimental-strip-types --no-warnings scripts/hn-seekers.mts --limit "${LIMIT:-60}" --show 0 ${THREAD:+--thread "$THREAD"} $DRY
+        env:
+          LIMIT: ${{ inputs.limit }}
+          THREAD: ${{ inputs.thread }}
+          DRY: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && '--dry-run' || '' }}
+          HN_CC: ${{ inputs.countries || vars.HN_SEEKERS_COUNTRIES }}
+          INGEST_URL: ${{ secrets.INGEST_URL }}
+          INGEST_SECRET: ${{ secrets.INGEST_SECRET }}
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+      - name: Save who was emailed
+        if: always()
+        run: |
+          git diff --quiet -- docs/marketing/outreach/hn-sent.json && exit 0
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add docs/marketing/outreach/hn-sent.json
+          git commit -m "Log HN seeker emails sent"
+          for i in 1 2 3; do git pull --rebase && git push && break || sleep 5; done
