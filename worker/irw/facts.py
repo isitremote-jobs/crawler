@@ -9,7 +9,7 @@ import html
 import re
 import unicodedata
 
-from irw.eligibility import CITY_COUNTRY, COUNTRIES, US_HINTS, US_STATE_SUFFIX, _find_countries
+from irw.eligibility import CITY_COUNTRY, COUNTRIES, US_HINTS, US_STATE_SUFFIX, _find_countries, names_india
 
 TAG = re.compile(r"<[^>]+>")
 WS = re.compile(r"\s+")
@@ -337,6 +337,9 @@ def country_of(location: str, hint: str | None = None) -> str | None:
     if len(found) == 1:
         return next(iter(found))
     if not found and (US_STATE_SUFFIX.search(loc) or US_HINTS.search(loc) or US_STATE_NAMES.search(loc)):
+        return "US"
+    # The code "IN" was read as the US state (eligibility._is_us_state): "IN - Pittsboro", "RPSNA Evansville IN".
+    if not found and re.search(r"\bIN\b", loc) and not names_india(loc):
         return "US"
     if not found:
         first = re.split(r"[,;/(|]", loc, maxsplit=1)[0].strip().lower()

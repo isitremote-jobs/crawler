@@ -99,3 +99,20 @@ def test_plain_text_and_slug():
     assert plain_text("&lt;p&gt;Hello &amp;amp; bye&lt;/p&gt;") == "Hello & bye"
     assert slugify("Ünïcode Co., Ltd.") == "unicode-co-ltd"
     assert len(slugify("a" * 200)) == 80
+
+
+def test_in_is_india_only_beside_an_indian_place():
+    # 24 Dec 2026: Indiana towns were landing in the India lists.
+    indiana = ["Nappanee, IN", "IN - Pittsboro", "Greensburg, IN", "Mitchell, IN", "Lynn, IN", "Greenfield, IN",
+               "Avon, IN", "RPSNA Evansville (EVV) IN", "5900 Portage IN Carlson", "ACD Goshen IN", "IN, Fort Wayne",
+               "Greenfield, IN - West 350N", "Store 2747534 Lawrence IN", "IN - Chicago - Merrillville"]
+    for loc in indiana:
+        assert country_of(loc) == "US", loc
+    india = ["Pune, IN", "Mumbai, IN", "Bangalore, IN", "IN - Chennai", "IN, Bangalore Kar", "IN KA BANGALORE Home Office",
+             "Gurugram, HR, IN", "Noida, UP, IN", "IN.Mumbai.Embassy 247 Park", "IN TS - Hyderabad Plant", "Karnataka, IN",
+             "Bhosari, IN", "Remote, Bengaluru, IN", "Hyderabad TS IN 26", "IN KA - Jigani Plant", "Remote-IN",
+             "Pune, IN; Bangalore, IN", "IN-KA-BENGALURU-NORTHGATE ~ Sy No 2/2 Venkatala Village", "IN.Bangalore.RMZ Galleria",
+             "IN - Mehsana", "Embassy Manyata Tech Park (IN-ME)"]
+    for loc in india:
+        assert country_of(loc) == "IN", loc
+    assert country_of("IN BR - Bhagalpur") != "US"  # BR is also Brazil: left unclear, never Indiana

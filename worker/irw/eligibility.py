@@ -343,6 +343,38 @@ STATE_OR_COUNTRY = {
     "DE": {"wilmington", "dover", "newark", "milford", "middletown", "smyrna", "georgetown", "lewes", "seaford",
            "new castle", "rehoboth beach", "delaware"},
 }
+# 24 Dec 2026: "Nappanee, IN", "IN - Pittsboro", "RPSNA Evansville IN" (Indiana towns) were read as India and reached
+# the India lists and Telegram posts. "IN" now means India only when the place also names somewhere in India: a city,
+# a state, an Indian state code next to it ("IN KA BANGALORE", "Gurugram, HR, IN"), or a known Indian office park.
+# A bare "IN" with no other place ("Remote - IN") still reads as India.
+INDIA_PLACES = (
+    "bangalore|bengaluru|chennai|madras|pune|mumbai|bombay|hyderabad|secunderabad|delhi|new delhi|gurgaon|gurugram|noida"
+    "|greater noida|ghaziabad|faridabad|manesar|kolkata|calcutta|ahmedabad|gandhinagar|vadodara|baroda|surat|rajkot|jaipur"
+    "|lucknow|kanpur|varanasi|agra|chandigarh|mohali|panchkula|ludhiana|amritsar|indore|bhopal|nagpur|nashik|aurangabad"
+    "|thane|navi mumbai|kochi|cochin|trivandrum|thiruvananthapuram|kozhikode|calicut|thrissur|coimbatore|madurai|trichy"
+    "|tiruchirappalli|tiruppur|hosur|vellore|mysore|mysuru|mangalore|mangaluru|hubli|belgaum|belagavi|visakhapatnam"
+    "|vizag|vijayawada|guntur|tirupati|warangal|bhubaneswar|cuttack|patna|ranchi|jamshedpur|raipur|guwahati|dehradun"
+    "|goa|panaji|pondicherry|puducherry|sriperumbudur|oragadam|chengalpattu|kanchipuram|siruseri|whitefield"
+    "|electronic city|ecity|jigani|attibele|yelahanka|hinjewadi|hinjawadi|kharadi|baner|magarpatta|bhosari|chakan"
+    "|ranjangaon|talegaon|pimpri|chinchwad|loni|powai|andheri|vikhroli|malad|gachibowli|madhapur|hitec city|kondapur"
+    "|cyber city|manyata|mehsana|bhagalpur|pithampur|neemrana|bawal|sanand|halol|dahej|vapi"
+    "|karnataka|maharashtra|tamil nadu|telangana|andhra pradesh|kerala|gujarat|rajasthan|haryana|punjab|uttar pradesh"
+    "|west bengal|odisha|orissa|madhya pradesh|bihar|jharkhand|assam|uttarakhand|himachal|chhattisgarh"
+)
+# Case-sensitive edges, so run-together ATS codes still match: "INBangaloreRMZ Galleria", "IND_Pune_Maharashtra".
+_INDIA_PLACE = re.compile(rf"(?<![a-z])(?i:{INDIA_PLACES})(?![a-z])")
+_INDIA_STATE_CODE = r"(?:KA|TN|TS|TG|HR|UP|MH|DL|GJ|RJ|KL|AP|WB|OD|MP|PB|CH|GA|BR|JH|UK|AS)"
+_INDIA_CODED = re.compile(rf"\bIN[\s.\-:,]+{_INDIA_STATE_CODE}\b|\b{_INDIA_STATE_CODE}[\s,]+IN\b")
+# What is left after taking out the code and words that are not places: if anything is left, it is a town name.
+_NOT_A_PLACE = re.compile(r"\b(?:IN|remote|hybrid|on-?site|onsite|home|office|customer|site|field|based|work|from)\b|[^a-z]",
+                          re.IGNORECASE)
+
+
+def names_india(text: str) -> bool:
+    """True when ``text`` names a place in India, beyond the bare code "IN"."""
+    return bool(re.search(r"\bindia\b", text, re.I) or _INDIA_PLACE.search(text) or _INDIA_CODED.search(text))
+
+
 _NAMES_US = re.compile(r"\b(?:US|USA|U\.S\.A?\.?)(?![a-z])|\bunited states\b", re.IGNORECASE)
 _STATE_CODE_NEAR = re.compile(rf"\b(?:{'|'.join(c for c in US_STATES if c not in STATE_OR_COUNTRY)})\b")
 _REMOTE_STATE = re.compile(
@@ -364,7 +396,10 @@ def _is_us_state(text: str, m: re.Match[str]) -> bool:
     if re.search(r"remote\s*[-\u2013:]\s*$", before, re.I) and _REMOTE_STATE.search(text):
         return True
     city = re.split(r"[,;|/(]", before.rstrip(" ,"))[-1].strip().lower()
-    return city in STATE_OR_COUNTRY[m.group(0)]
+    if city in STATE_OR_COUNTRY[m.group(0)]:
+        return True
+    # "IN" beside a town that is not in India: Indiana ("Nappanee, IN", "IN - Pittsboro", "ACD Goshen IN").
+    return m.group(0) == "IN" and len(text) <= 160 and not names_india(text) and bool(_NOT_A_PLACE.sub("", text))
 
 
 def _find_countries(text: str, *, allow_codes: bool) -> set[str]:
