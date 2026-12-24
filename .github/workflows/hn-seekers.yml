@@ -16,7 +16,7 @@ on:
         default: true
       limit:
         description: Most emails in this run
-        default: "60"
+        default: "40" # Resend free plan: 100 emails a day shared with alerts and sign-in emails
       thread:
         description: HN thread id (empty = the newest)
         default: ""
@@ -46,7 +46,7 @@ jobs:
           printf '%s\n' "$DODO_ENV" | grep -E '^NEXT_PUBLIC_DODO_[A-Z_0-9]+=' > web/.env.production || true
           [ -n "$FOUNDING_CODE" ] && printf 'NEXT_PUBLIC_FOUNDING_CODE=%s\n' "$FOUNDING_CODE" >> web/.env.production || true
       - working-directory: web
-        run: node --experimental-strip-types --no-warnings scripts/hn-seekers.mts --limit "${LIMIT:-60}" --show 0 ${THREAD:+--thread "$THREAD"} $DRY
+        run: node --experimental-strip-types --no-warnings scripts/hn-seekers.mts --limit "${LIMIT:-40}" --show 0 ${THREAD:+--thread "$THREAD"} $DRY
         env:
           LIMIT: ${{ inputs.limit }}
           THREAD: ${{ inputs.thread }}
