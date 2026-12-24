@@ -13,7 +13,7 @@ import { matchCities } from "./cities.ts";
  * and entry-level jobs. Those read the job's own columns (visa, employment, level) and have no phrases.
  * `jobs` overrides the "<name> jobs" wording.
  */
-export type Title = { slug: string; name: string; match: string[]; filter?: "visa" | "internship" | "entry"; jobs?: string };
+export type Title = { slug: string; name: string; match: string[]; filter?: "visa" | "internship" | "entry" | "hybrid" | "onsite"; jobs?: string };
 
 export const TITLES: Title[] = [
   { slug: "account-executive", name: "account executive", match: ["account executive"] },
@@ -143,6 +143,9 @@ export const TITLES: Title[] = [
   { slug: "visa-sponsorship", name: "visa sponsorship", match: [], filter: "visa" },
   { slug: "internship", name: "internship", jobs: "internships", match: [], filter: "internship" },
   { slug: "entry-level", name: "entry-level", match: [], filter: "entry" },
+  // Workplace lists for jobs located in a place (/jobs/in/united-kingdom/london/hybrid). Never remote lists.
+  { slug: "hybrid", name: "hybrid", match: [], filter: "hybrid" },
+  { slug: "on-site", name: "on-site", match: [], filter: "onsite" },
 ];
 
 export const titleBySlug = (slug?: string | null) => TITLES.find((t) => t.slug === slug) ?? null;
@@ -151,12 +154,15 @@ export const matchTitles = (jobTitle: string): Title[] => {
   const s = jobTitle.toLowerCase();
   return TITLES.filter((t) => t.match.some((m) => s.includes(m)));
 };
-type CountRow = { title: string; reach?: string | null; worldwide?: number | boolean | null; visa?: number | boolean | null; employment?: number | null; level?: number | null };
-/** The same tests as the site's search filters: visa = 1, employment 4 = internship, level 2 = entry level. */
+type CountRow = { title: string; reach?: string | null; worldwide?: number | boolean | null; visa?: number | boolean | null; employment?: number | null; level?: number | null; workplace?: number | null };
+/** The same tests as the site's search filters: visa = 1, employment 4 = internship, level 2 = entry level,
+ *  workplace 2 = hybrid, 1 = on-site. */
 const FILTERS: Record<NonNullable<Title["filter"]>, (r: CountRow) => boolean> = {
   visa: (r) => r.visa === 1 || r.visa === true,
   internship: (r) => r.employment === 4,
   entry: (r) => r.level === 2,
+  hybrid: (r) => r.workplace === 2,
+  onsite: (r) => r.workplace === 1,
 };
 const FILTER_TITLES = TITLES.filter((t) => t.filter);
 

@@ -115,3 +115,16 @@ def test_boards_refused_yesterday_are_crawled_first_whatever_their_slice():
     got = crawl.rotate(boards, day, {out_of_slice.key, "lever:z"})
     assert got[0] == out_of_slice and len(got) == len(sliced) + 1
     assert [b.key for b in got].count("lever:z") == 1
+
+
+def test_timed_lane_takes_its_longest_unread_boards_not_a_fixed_slice():
+    wd = [Board(ats="workday", slug=f"s{i}", company=f"s{i}", api_url="x", board_url="") for i in range(7)]
+    others = [board(s) for s in "abcdef"]
+    last = {b.key: f"2026-12-2{i}T00:00:00Z" for i, b in enumerate(wd) if i != 3}  # s3 was never read
+    got = crawl.oldest_first(others + wd, 5, last)
+    picked = [b.slug for b in got if b.ats == "workday"]
+    assert picked == ["s3", "s0", "s1", "s2"]  # half of 7 rounded up: never read first, then oldest
+    assert [b for b in got if b.ats != "workday"] == crawl.rotate(others, 5)
+    # read today, they go to the back tomorrow, so the other sites get their turn
+    last.update({f"workday:{s}": "2026-12-30T00:00:00Z" for s in picked})
+    assert [b.slug for b in crawl.oldest_first(wd, 6, last) if b.ats == "workday"][:3] == ["s4", "s5", "s6"]

@@ -277,6 +277,18 @@ def rotate(boards: list[Board], day: int, busy: set[str] | frozenset[str] = froz
     return carried + [b for b in boards if today(b) and b.key not in keys]
 
 
+def oldest_first(boards: list[Board], day: int, last_read: dict[str, str]) -> list[Board]:
+    """Like ``rotate``, but an ats with a time limit (LANE_MINUTES) takes its longest-unread boards instead of a fixed
+    slice: 1/ROTATE of them, never-read ones first. 24 Dec 2026: the Workday lane ran out of time every day and its
+    fixed order skipped the same 421 sites (101k jobs) for four days. Other ats keep their slice and order."""
+    timed = [a for a in LANE_MINUTES if a in ROTATE]
+    out = [b for b in rotate(boards, day) if b.ats not in timed]
+    for ats in timed:
+        mine = sorted((b for b in boards if b.ats == ats), key=lambda b: last_read.get(b.key, ""))
+        out += mine[: -(-len(mine) // ROTATE[ats])]
+    return out
+
+
 async def run_lane(items: list[Board], crawl: Any, concurrency: int, *, requeue: bool) -> None:
     """Crawl one ats's boards ``concurrency`` at a time. With ``requeue``, boards that hit a 429 are tried once more
     after everything else (by then the host has cooled down); a second 429 is recorded as a failure."""
@@ -353,6 +365,17 @@ class Ingest:
         except (httpx.HTTPError, ValueError) as exc:
             print(f"could not read failing boards, crawling all: {exc}"[:200], flush=True)
             return []
+
+    async def last_read(self, ats: set[str]) -> dict[str, str] | None:
+        """When each board of ``ats`` was last read successfully (D1 only). None when it cannot be told."""
+        if not ats or not self.d1 or self.dry:
+            return None
+        try:
+            got = await self.rpc("last_read", {"p_ats": sorted(ats)})
+            return got if isinstance(got, dict) else None
+        except RuntimeError as exc:
+            print(f"could not read when boards were last read: {exc}"[:200], flush=True)
+            return None
 
     async def busy_boards(self, ats: set[str]) -> set[str]:
         """Keys of boards whose last crawl ended in a 429: crawled today whatever their slice. Best effort."""
@@ -536,7 +559,12 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
     st = Stats()
     if not args.no_rotate and not args.limit and not args.hot:
         busy = await ing.busy_boards({b.ats for b in boards} & set(ROTATE)) if target else set()
-        boards = rotate(boards, datetime.now(UTC).timetuple().tm_yday, busy)
+        day = datetime.now(UTC).timetuple().tm_yday
+        timed = {b.ats for b in boards} & set(ROTATE) & set(LANE_MINUTES)
+        last = await ing.last_read(timed) if target else None
+        # Without the last-read times (dry run, lookup failed) the fixed slices still apply to every ats.
+        boards = rotate(boards, day, busy) if last is None else [
+            *(b for b in rotate(boards, day, busy) if b.ats not in timed), *(b for b in oldest_first(boards, day, last) if b.ats in timed)]
         st.carried_over = sum(1 for b in boards if b.key in busy)
     if args.limit:
         random.Random(args.seed_rng).shuffle(boards)
