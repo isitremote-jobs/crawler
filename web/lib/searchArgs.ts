@@ -23,7 +23,7 @@ export function searchArgs(f: Filters, opts: { companyId?: number; limit: number
     ...(f.near ? { p_near: f.near } : {}),
     ...(f.t && titleBySlug(f.t) ? { p_titles: titleBySlug(f.t)!.match } : {}),
     ...(city ? { p_city: { match: city.match, not: city.not ?? [] } } : {}),
-    p_sort: f.sort === "pay" ? "pay" : "new",
+    p_sort: f.sort === "pay" || f.sort === "best" ? f.sort : "new",
     p_limit: opts.limit,
     p_offset: opts.offset ?? 0,
   };

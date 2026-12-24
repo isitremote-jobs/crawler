@@ -1,16 +1,11 @@
-name: Job alerts and Telegram
+name: Job alerts
 
 # Daily emails and posts, moved here from the private repo on 23 Dec (free Actions minutes): job alerts,
-# "closed on you", the contact-form digest, unfinished-checkout notes and the per-country Telegram channels.
+# "closed on you", the contact-form digest, unfinished-checkout notes. Telegram has its own times: telegram.yml.
 on:
   schedule:
     - cron: "15 4 * * *" # 04:15 UTC daily, after the 01:30 full crawl
   workflow_dispatch:
-    inputs:
-      telegram:
-        description: Post to the Telegram channels too (off for a catch-up run a few hours before the daily one, so the same jobs aren't posted twice)
-        type: boolean
-        default: true
 
 concurrency:
   group: alerts
@@ -54,8 +49,3 @@ jobs:
         continue-on-error: true
       - run: node --experimental-strip-types --no-warnings scripts/trial-reminder.mts
         continue-on-error: true
-      - run: node --experimental-strip-types --no-warnings scripts/telegram.mts
-        if: github.event_name != 'workflow_dispatch' || inputs.telegram
-        env:
-          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          TELEGRAM_CHANNELS: ${{ vars.TELEGRAM_CHANNELS }}

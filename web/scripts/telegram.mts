@@ -1,6 +1,8 @@
 // Per-country Telegram channels ("Jobs in India"): after the daily crawl, post the newest jobs someone in each country
 // can take: remote jobs open to it plus hybrid and on-site jobs located in it (p_near, since 21 Dec 2026).
-//   node --experimental-strip-types scripts/telegram.mts [--dry-run]
+//   node --experimental-strip-types scripts/telegram.mts [--dry-run] [--slot=1|2]
+// --slot: two posts a day, 1 PM and 6 PM India time (crawler-public telegram.yml, since 25 Dec 2026). Each company always
+// belongs to the same slot, so the two posts never share a job or a company. Without --slot: one post, all companies.
 // Env: TELEGRAM_BOT_TOKEN (a bot that is admin of each channel), TELEGRAM_CHANNELS (JSON: {"IN":"@isitremote_india", ...}),
 // INGEST_URL + INGEST_SECRET (jobs from Cloudflare D1 via ingest/worker.js, since 18 Dec 2026), else
 // NEXT_PUBLIC_SUPABASE_URL / NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY (from .env.production). Without the token or
@@ -11,7 +13,7 @@ import { jobPath, salaryText } from "../lib/format.ts";
 import { searchArgs } from "../lib/searchArgs.ts";
 
 const SITE = "https://isitremote.com";
-const PER_RUN = 8;
+const PER_RUN = 8, PER_SLOT = 4;
 const INSTAGRAM_LINE = "one checked job a day on instagram, with the apply link: https://www.instagram.com/isitremote/";
 
 type Row = {
@@ -39,6 +41,24 @@ export function placeText(j: Row, cc: string): string {
   return `${eligibilityText(j, cc)}${where ? ` · ${where}` : ` · ${countryShort(cc)}`}`;
 }
 
+/** 1 or 2, always the same for a company. */
+export function slotOf(company: string): 1 | 2 {
+  let h = 0;
+  for (const c of company.trim().toLowerCase()) h = (h * 31 + c.codePointAt(0)!) >>> 0;
+  return ((h >>> 4) % 2 + 1) as 1 | 2;
+}
+
+const BIG_INDIA = /mumbai|bengaluru|bangalore|delhi|gurgaon|gurugram|noida|hyderabad|pune|chennai/i;
+
+/** India channel: the biggest cities, or remote. A "remote" job whose location is an office or shop is left out. */
+export function fits(j: Row, cc: string): boolean {
+  if (cc !== "IN") return true;
+  const where = j.location ?? "";
+  if (/indiana\b/i.test(where)) return false;
+  if (j.workplace === 3) return !where.trim() || /remote|worldwide|anywhere|^india\b/i.test(where);
+  return BIG_INDIA.test(where);
+}
+
 export function message(j: Row, cc: string): string {
   const pay = salaryText(j);
   return [
@@ -58,6 +78,9 @@ async function main() {
   } catch {
     throw new Error("TELEGRAM_CHANNELS must be JSON like {\"IN\":\"@channel\"}");
   }
+  const slotArg = process.argv.find((a) => a.startsWith("--slot"));
+  if (slotArg && !/^--slot=[12]$/.test(slotArg)) throw new Error("--slot must be 1 or 2");
+  const slot = slotArg ? Number(slotArg.slice(-1)) : 0;
   const dry = process.argv.includes("--dry-run") || !token || !Object.keys(channels).length;
   if (dry && !Object.keys(channels).length) channels = { IN: "(dry run)" };
   for (const [cc, chat] of Object.entries(channels)) {
@@ -67,7 +90,7 @@ async function main() {
       ? await fetch(`${ingest.replace(/\/$/, "")}/rpc/latest_open_to`, {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ p_secret: process.env.INGEST_SECRET || "", p_country: cc, p_near: true, p_hours: 24, p_limit: 40 }),
+          body: JSON.stringify({ p_secret: process.env.INGEST_SECRET || "", p_country: cc, p_near: true, p_hours: 24, p_limit: 100 }),
         })
       : await fetch(`${url}/rest/v1/rpc/search_jobs`, {
           method: "POST",
@@ -78,7 +101,7 @@ async function main() {
     const rows = ((await r.json()) as { rows: Row[] }).rows ?? [];
     // Company boards first (aggregator reposts are credited on our page but skipped here), one job per company.
     const seen = new Set<string>();
-    const pick = rows.filter((j) => j.ats !== "remoteok" && j.ats !== "himalayas" && !seen.has(j.company.trim().toLowerCase()) && seen.add(j.company.trim().toLowerCase())).slice(0, PER_RUN);
+    const pick = rows.filter((j) => fits(j, cc) && (!slot || slotOf(j.company) === slot) && j.ats !== "remoteok" && j.ats !== "himalayas" && !seen.has(j.company.trim().toLowerCase()) && seen.add(j.company.trim().toLowerCase())).slice(0, slot ? PER_SLOT : PER_RUN);
     for (const j of pick) {
       const text = message(j, cc);
       if (dry) {
@@ -93,8 +116,8 @@ async function main() {
       if (!res.ok) console.error(`${cc}: telegram ${res.status} ${(await res.text()).slice(0, 160)}`);
       await new Promise((ok) => setTimeout(ok, 3500)); // channels allow ~20 messages a minute
     }
-    // One closing line a run, pointing at the Instagram page (one checked job a day as a reel).
-    if (pick.length) {
+    // One closing line a day (the evening post), pointing at the Instagram page (one checked job a day as a reel).
+    if (pick.length && slot !== 1) {
       if (dry) console.log(`[dry] ${cc} ${chat}\n${INSTAGRAM_LINE}\n`);
       else {
         const res = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {

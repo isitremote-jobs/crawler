@@ -18,7 +18,7 @@ export type Filters = {
   pay?: string; // "1" = only with salary
   ww?: string; // "1" = remote jobs open to every country
   visa?: string; // "1" = the posting says it sponsors visas
-  sort?: string; // new | pay
+  sort?: string; // new | pay; none = best matches first (components/Board.tsx asks for "best", never the link)
   page?: string;
 };
 
@@ -58,7 +58,7 @@ export function cleanFilters(sp: SP): Filters {
     pay: one("pay") === "1" ? "1" : undefined,
     ww: one("ww") === "1" ? "1" : undefined,
     visa: one("visa") === "1" ? "1" : undefined,
-    sort: one("sort") === "pay" ? "pay" : undefined,
+    sort: ["pay", "new"].includes(one("sort") ?? "") ? one("sort") : undefined,
     page: page && /^\d{1,3}$/.test(page) && Number(page) > 1 ? String(Math.min(Number(page), MAX_PAGE)) : undefined,
   };
   return normalize(f);

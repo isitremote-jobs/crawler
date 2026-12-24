@@ -63,7 +63,8 @@ export function initials(name: string): string {
  *  Algeria, …"), which says nothing to the reader; the country tag already answers "can I take it?". A list of more
  *  than three places becomes "Berlin + 12 more", or disappears on a remote job. */
 export function placeText(job: { location?: string | null; workplace?: number | null }): string | null {
-  const loc = job.location?.trim();
+  // "Hyderabad, , India": empty parts from the source are dropped (24 Dec).
+  const loc = job.location?.replace(/(?:\s*,)+\s*,/g, ",").replace(/^[\s,]+|[\s,]+$/g, "").trim();
   if (!loc) return null;
   const parts = loc.split(/\s*[;|•·]\s*|,\s*(?=[A-Z])/).filter(Boolean);
   if (parts.length > 3) {

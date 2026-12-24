@@ -1,0 +1,46 @@
+name: Telegram
+
+# The per-country Telegram channels, twice a day at India times: about 1 PM and 6 PM IST. GitHub often starts late
+# (51 minutes on 24 Dec), so both are set half an hour early and off the full hour. Four jobs each, never the same ones.
+on:
+  schedule:
+    - cron: "57 6 * * *" # 12:27 PM IST
+    - cron: "57 11 * * *" # 5:27 PM IST
+  workflow_dispatch:
+    inputs:
+      slot:
+        description: Which half of the companies (1 = 1 PM, 2 = 6 PM)
+        type: choice
+        options: ["1", "2"]
+      post:
+        description: Really post (off = only print what it would post)
+        type: boolean
+        default: false
+
+concurrency:
+  group: telegram
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  post:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node --experimental-strip-types --no-warnings scripts/telegram.mts --slot="$SLOT" $DRY
+        env:
+          SLOT: ${{ inputs.slot || (github.event.schedule == '57 6 * * *' && '1' || '2') }}
+          DRY: ${{ github.event_name == 'workflow_dispatch' && !inputs.post && '--dry-run' || '' }}
+          INGEST_URL: ${{ secrets.INGEST_URL }}
+          INGEST_SECRET: ${{ secrets.INGEST_SECRET }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHANNELS: ${{ vars.TELEGRAM_CHANNELS }}
