@@ -116,3 +116,10 @@ def test_in_is_india_only_beside_an_indian_place():
     for loc in india:
         assert country_of(loc) == "IN", loc
     assert country_of("IN BR - Bhagalpur") != "US"  # BR is also Brazil: left unclear, never Indiana
+
+
+def test_indian_city_with_state_code_stays_india():
+    from irw.facts import country_of
+    assert country_of("Chennai, TN") == "IN"
+    assert country_of("2070 Indianapolis Blvd., Whiting, IN") == "US"
+    assert country_of("IN-Indianapolis;6910 Network Place") == "US"

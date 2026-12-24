@@ -336,6 +336,9 @@ def country_of(location: str, hint: str | None = None) -> str | None:
     found = _find_countries(loc, allow_codes=True)
     if len(found) == 1:
         return next(iter(found))
+    # An Indian city wins over a two-letter code that is also a US state: "Chennai, TN" is Tamil Nadu, not Tennessee.
+    if not found and names_india(loc):
+        return "IN"
     if not found and (US_STATE_SUFFIX.search(loc) or US_HINTS.search(loc) or US_STATE_NAMES.search(loc)):
         return "US"
     # The code "IN" was read as the US state (eligibility._is_us_state): "IN - Pittsboro", "RPSNA Evansville IN".
