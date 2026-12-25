@@ -90,7 +90,7 @@ jobs:
         continue-on-error: true
         run: |
           KEY=39ba5f5baea5550f289b9329d9977e23
-          for i in blog answers compare remote-roles remote-titles jobs-in jobs-in-cities 0 1; do curl -fsS --retry 2 "https://isitremote.com/sitemap/$i.xml"; done \
+          for i in blog answers compare remote-roles remote-titles jobs-in jobs-in-cities main jobs-1; do curl -fsS --retry 2 "https://isitremote.com/sitemap/$i.xml"; done \
             | grep -o '<loc>[^<]*</loc>' | sed 's/<[^>]*>//g' | head -10000 > urls.txt
           wc -l urls.txt
           python3 -c "import json;u=open('urls.txt').read().split();print(json.dumps({'host':'isitremote.com','key':'$KEY','keyLocation':'https://isitremote.com/$KEY.txt','urlList':u}))" > body.json
