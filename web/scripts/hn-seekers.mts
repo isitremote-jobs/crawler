@@ -279,6 +279,9 @@ export type Seeker = {
 // 25 Dec: a GDPR complaint from Portugal. EU/EEA, UK and Swiss law want opt-in consent before a marketing email, and a
 // public HN post is not consent, so nobody there is emailed. Nobody anywhere whose post limits who may contact them.
 export const EUROPE = new Set("AT BE BG HR CY CZ DK EE FI FR DE GR HU IE IT LV LT LU MT NL PL PT RO SK SI ES SE IS LI NO GB CH".split(" "));
+// Other places whose spam laws also want consent first (Canada CASL, Australia/NZ Spam Acts, Japan, Korea, Israel,
+// South Africa POPIA, Turkey, Brazil LGPD, China): skipped too, to be safe.
+export const CONSENT_FIRST = new Set([...EUROPE, ..."CA AU NZ JP KR IL ZA TR BR CN".split(" ")]);
 export const NO_CONTACT = /\b(gdpr|gpdr|rodo|dsgvo|disclaimer|unsolicited|no (?:spam|marketing|cold|solicit|recruit|agenc|third[\s-]part|services|sales)|not (?:interested in|for) (?:recruit|agenc|services|marketing|spam)|(?:only|solely|exclusively) for (?:real |genuine |direct )?(?:job|hiring|employ|work)|do not (?:contact|email|spam|add|sell|use)|don'?t (?:contact|email|spam|add|sell|use)|recruiters?,? (?:please )?(?:don'?t|do not)|without (?:my )?consent|data protection|promot\w* (?:your |their )?services)/i;
 
 export function parsePost(p: Post): Seeker {
@@ -523,7 +526,7 @@ async function main() {
     if (sent >= limit) break;
     if (doneIds.has(String(s.id))) { bump("already emailed"); continue; }
     if (!s.cc) { bump("no country in post"); continue; }
-    if (EUROPE.has(s.cc)) { bump("in Europe/UK (needs consent)"); continue; }
+    if (CONSENT_FIRST.has(s.cc)) { bump("law wants consent first (Europe, UK, Canada...)"); continue; }
     if (s.noContact) { bump("post limits who may contact them"); continue; }
     if (want !== "ALL" && s.cc === "US" && !want.split(",").includes("US")) { bump("in the US (not in this run)"); continue; }
     if (!s.skills.length) { bump("no skills we search"); continue; }
@@ -548,7 +551,8 @@ async function main() {
       method: "POST",
       // The key makes Resend drop a repeat of the same email within a day, should a run be started twice.
       headers: { authorization: `Bearer ${RESEND}`, "content-type": "application/json", "idempotency-key": `hn-seeker/${s.id}` },
-      body: JSON.stringify({ from: FROM, to: s.email, reply_to: "hello@isitremote.com", subject: mail.subject, text: mail.text }),
+      body: JSON.stringify({ from: FROM, to: s.email, reply_to: "hello@isitremote.com", subject: mail.subject, text: mail.text,
+        headers: { "List-Unsubscribe": "<mailto:hello@isitremote.com?subject=stop>" } }),
     });
     if (r.status === 429) {
       // Daily or per-second limit: stop; tomorrow's run carries on from here.
