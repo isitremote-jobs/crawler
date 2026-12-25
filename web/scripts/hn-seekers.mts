@@ -273,7 +273,13 @@ export type Seeker = {
   city: string; remote: "yes" | "no" | "only" | "unknown"; level: "junior" | "mid" | "senior"; manager: boolean; skills: Skill[]; techLine: string;
   /** How many of `skills` they listed themselves; the rest are kinds of work only mentioned in the text below. */
   listed: number;
+  noContact: boolean; // the post limits who may contact them (no recruiters, GDPR warning, "only for job offers")
 };
+
+// 25 Dec: a GDPR complaint from Portugal. EU/EEA, UK and Swiss law want opt-in consent before a marketing email, and a
+// public HN post is not consent, so nobody there is emailed. Nobody anywhere whose post limits who may contact them.
+export const EUROPE = new Set("AT BE BG HR CY CZ DK EE FI FR DE GR HU IE IT LV LT LU MT NL PL PT RO SK SI ES SE IS LI NO GB CH".split(" "));
+export const NO_CONTACT = /\b(gdpr|gpdr|rodo|dsgvo|disclaimer|unsolicited|no (?:spam|marketing|cold|solicit|recruit|agenc|third[\s-]part|services|sales)|not (?:interested in|for) (?:recruit|agenc|services|marketing|spam)|(?:only|solely|exclusively) for (?:real |genuine |direct )?(?:job|hiring|employ|work)|do not (?:contact|email|spam|add|sell|use)|don'?t (?:contact|email|spam|add|sell|use)|recruiters?,? (?:please )?(?:don'?t|do not)|without (?:my )?consent|data protection|promot\w* (?:your |their )?services)/i;
 
 export function parsePost(p: Post): Seeker {
   const text = plain(p.text);
@@ -296,6 +302,7 @@ export function parsePost(p: Post): Seeker {
     level: junior ? "junior" : senior ? "senior" : "mid", // someone asking for an internship or junior role gets one
     manager: /\b(engineering manager|head of|director|VP|CTO|team lead|tech lead)\b/i.test(head),
     skills: [...listed, ...kinds], techLine, listed: listed.length,
+    noContact: NO_CONTACT.test(text),
   };
 }
 
@@ -516,6 +523,8 @@ async function main() {
     if (sent >= limit) break;
     if (doneIds.has(String(s.id))) { bump("already emailed"); continue; }
     if (!s.cc) { bump("no country in post"); continue; }
+    if (EUROPE.has(s.cc)) { bump("in Europe/UK (needs consent)"); continue; }
+    if (s.noContact) { bump("post limits who may contact them"); continue; }
     if (want !== "ALL" && s.cc === "US" && !want.split(",").includes("US")) { bump("in the US (not in this run)"); continue; }
     if (!s.skills.length) { bump("no skills we search"); continue; }
     if (!s.email && /profile/i.test(s.emailHint)) {
