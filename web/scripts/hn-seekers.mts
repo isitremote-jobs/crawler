@@ -475,9 +475,14 @@ export function compose(s: Seeker, jobs: Job[], label: string) {
     "",
     "IsItRemote team",
     SITE,
+    ...(POSTAL ? [POSTAL] : []),
   ].join("\n");
   return { subject, text };
 }
+
+// US anti-spam law (CAN-SPAM) wants a postal address in every marketing email. Until HN_POSTAL_ADDRESS is set,
+// nobody in the US is emailed, whatever HN_CC says (owner's call, 27 Dec).
+const POSTAL = (process.env.HN_POSTAL_ADDRESS || "").trim();
 
 // ---------- who was already emailed ----------
 // docs/marketing/outreach/hn-sent.json, committed by the workflow after each run. It holds no address: the HN
@@ -529,6 +534,7 @@ async function main() {
     if (CONSENT_FIRST.has(s.cc)) { bump("law wants consent first (Europe, UK, Canada...)"); continue; }
     if (s.noContact) { bump("post limits who may contact them"); continue; }
     if (want !== "ALL" && s.cc === "US" && !want.split(",").includes("US")) { bump("in the US (not in this run)"); continue; }
+    if (s.cc === "US" && !POSTAL) { bump("in the US (paused: no postal address yet)"); continue; }
     if (!s.skills.length) { bump("no skills we search"); continue; }
     if (!s.email && /profile/i.test(s.emailHint)) {
       // "Email: in profile": the address they point to, on their public HN profile.

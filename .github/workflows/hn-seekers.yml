@@ -52,6 +52,7 @@ jobs:
           THREAD: ${{ inputs.thread }}
           DRY: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && '--dry-run' || '' }}
           HN_CC: ${{ inputs.countries || vars.HN_SEEKERS_COUNTRIES }}
+          HN_POSTAL_ADDRESS: ${{ vars.HN_POSTAL_ADDRESS }} # empty = nobody in the US is emailed (CAN-SPAM)
           INGEST_URL: ${{ secrets.INGEST_URL }}
           INGEST_SECRET: ${{ secrets.INGEST_SECRET }}
           RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
