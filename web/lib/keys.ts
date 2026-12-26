@@ -8,6 +8,7 @@
 // free taste is now one apply a day; a free account still adds more, so sign-ups keep a reason.
 // 24 Dec: most visitors applied once without an account and left. Applying now needs a free account: no
 // account means 0 keys, and the gate (/go) sends them to sign in and then straight on to the job.
+// 27 Dec: except their very first job, which opens without an account and uses no key (lib/firstFree.ts).
 export const ANON_KEYS = 0;
 export const ACCOUNT_KEYS = 2;
 export const WELCOME_KEYS = 3;

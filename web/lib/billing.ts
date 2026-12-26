@@ -6,7 +6,7 @@ import { sees29, testRuns } from "./priceTest.ts";
 import { tierOf, type Tier } from "./tiers.ts";
 
 export type { Tier };
-export type Plan = "pro_week" | "pro_trial" | "pro_monthly" | "pro_quarterly" | "pro_pass" | "pro_yearly" | "featured" | "sponsor";
+export type Plan = "pro_week" | "pro_trial" | "pro_monthly" | "pro_quarterly" | "pro_pass" | "pro_yearly" | "featured" | "sponsor" | "home_week" | "home_month";
 
 const MODE = (process.env.NEXT_PUBLIC_DODO_MODE || "soon") as "soon" | "test" | "live";
 
@@ -50,19 +50,25 @@ const PRODUCTS: Record<Plan, Record<Tier, string>> = {
   featured: { usd: process.env.NEXT_PUBLIC_DODO_FEATURED || "", inr: "", t2: "", t3: "", us29: "" },
   // 20 Dec: a sponsor slot for a product (lib/sponsors.ts), one-time, 30 days. Filled by hand after payment.
   sponsor: { usd: process.env.NEXT_PUBLIC_DODO_SPONSOR || "", inr: "", t2: "", t3: "", us29: "" },
+  // 27 Dec: the "Your app here" box at the top of the home page (lib/sponsors.ts, spot "home"), one-time, 7 or 30 days.
+  home_week: { usd: process.env.NEXT_PUBLIC_DODO_HOME_WEEK || "", inr: "", t2: "", t3: "", us29: "" },
+  home_month: { usd: process.env.NEXT_PUBLIC_DODO_HOME_MONTH || "", inr: "", t2: "", t3: "", us29: "" },
 };
 
 // List prices per tier (lib/tiers.ts). Tier 1 keeps the full price. In every tier quarterly is about two months
 // and yearly about five months of that tier's monthly, as in Tier 1. Employer products (featured, sponsor) are USD only.
 export const PRICES: Record<Tier, Record<Plan, string>> = {
-  usd: { pro_week: "$3", pro_trial: "$1", pro_monthly: "$15", pro_quarterly: "$29", pro_pass: "$29", pro_yearly: "$79", featured: "$49", sponsor: "$29" },
-  inr: { pro_week: "₹99", pro_trial: "$1", pro_monthly: "₹399", pro_quarterly: "₹799", pro_pass: "₹799", pro_yearly: "₹1,999", featured: "$49", sponsor: "$29" },
-  t2: { pro_week: "$2", pro_trial: "$1", pro_monthly: "$8", pro_quarterly: "$16", pro_pass: "$29", pro_yearly: "$42", featured: "$49", sponsor: "$29" },
-  t3: { pro_week: "$1.50", pro_trial: "$1", pro_monthly: "$5", pro_quarterly: "$10", pro_pass: "$29", pro_yearly: "$25", featured: "$49", sponsor: "$29" },
+  usd: { pro_week: "$3", pro_trial: "$1", pro_monthly: "$15", pro_quarterly: "$29", pro_pass: "$29", pro_yearly: "$79", featured: "$49", sponsor: "$29", home_week: "$29", home_month: "$89" },
+  inr: { pro_week: "₹99", pro_trial: "$1", pro_monthly: "₹399", pro_quarterly: "₹799", pro_pass: "₹799", pro_yearly: "₹1,999", featured: "$49", sponsor: "$29", home_week: "$29", home_month: "$89" },
+  t2: { pro_week: "$2", pro_trial: "$1", pro_monthly: "$8", pro_quarterly: "$16", pro_pass: "$29", pro_yearly: "$42", featured: "$49", sponsor: "$29", home_week: "$29", home_month: "$89" },
+  t3: { pro_week: "$1.50", pro_trial: "$1", pro_monthly: "$5", pro_quarterly: "$10", pro_pass: "$29", pro_yearly: "$25", featured: "$49", sponsor: "$29", home_week: "$29", home_month: "$89" },
   // The price test. Yearly stays $79 for both groups, so only the monthly price differs; the 3-month plan is left out
   // (hasPlan), because it costs $29, the same as one month here.
-  us29: { pro_week: "$3", pro_trial: "$1", pro_monthly: "$29", pro_quarterly: "$29", pro_pass: "$29", pro_yearly: "$79", featured: "$49", sponsor: "$29" },
+  us29: { pro_week: "$3", pro_trial: "$1", pro_monthly: "$29", pro_quarterly: "$29", pro_pass: "$29", pro_yearly: "$79", featured: "$49", sponsor: "$29", home_week: "$29", home_month: "$89" },
 };
+
+/** Products for businesses (featured jobs, sponsor spots): USD only, straight to Dodo, never a membership. */
+export const isEmployerPlan = (plan: Plan) => plan === "featured" || plan === "sponsor" || plan === "home_week" || plan === "home_month";
 
 /** True while half of new US visitors are shown $29 a month (lib/priceTest.ts). */
 export const PRICE_TEST = MODE !== "soon" && testRuns({
@@ -208,7 +214,7 @@ export function checkoutUrl(
   if (opts.userId) q.set("metadata_user_id", opts.userId);
   // Comes back in the webhook, so a payment can be matched to the visit and source it started from.
   if (opts.checkoutId) q.set("metadata_checkout_id", opts.checkoutId);
-  if (FOUNDING.code && plan !== "pro_trial" && plan !== "featured" && plan !== "sponsor") q.set("showDiscounts", "true");
+  if (FOUNDING.code && plan !== "pro_trial" && !isEmployerPlan(plan)) q.set("showDiscounts", "true");
   return `https://${host}/buy/${product}?${q.toString()}`;
 }
 

@@ -1,11 +1,11 @@
 import { EMPLOYMENT_SLUG, LEVELS, WORKPLACE_SLUG } from "./facts.ts";
 import type { Filters } from "./filters.ts";
-import { cityOf } from "./cities.ts";
+import { placeOf } from "./places.ts";
 import { titleBySlug } from "./titles.ts";
 
 /** Filters → search_jobs RPC arguments. Shared by the site (lib/catalog.ts) and the alert emails (scripts/alerts.mts). */
 export function searchArgs(f: Filters, opts: { companyId?: number; limit: number; offset?: number }) {
-  const city = f.city ? cityOf(f.country, f.city) : null;
+  const city = f.city ? placeOf(f.country, f.city) : null;
   return {
     p_q: f.q ?? null,
     p_workplace: f.wp ? WORKPLACE_SLUG[f.wp] : null,

@@ -1,5 +1,5 @@
-import { cityOf } from "./cities.ts";
 import { COUNTRIES, EMPLOYMENT_SLUG, LEVELS, ROLES, US_STATES, WORKPLACE_SLUG } from "./facts.ts";
+import { placeOf } from "./places.ts";
 import { titleBySlug } from "./titles.ts";
 
 export type Filters = {
@@ -14,7 +14,7 @@ export type Filters = {
   level?: string;
   posted?: string; // 1 | 7 | 30
   country?: string; // job located in
-  city?: string; // city slug from lib/cities.ts, only together with its `country` (city pages and their saved alerts)
+  city?: string; // slug from lib/places.ts (city, US state, province), only together with its `country`
   pay?: string; // "1" = only with salary
   ww?: string; // "1" = remote jobs open to every country
   visa?: string; // "1" = the posting says it sponsors visas
@@ -54,7 +54,7 @@ export function cleanFilters(sp: SP): Filters {
     level: level && LEVELS.some((l) => l.slug === level) ? level : undefined,
     posted: posted && ["1", "7", "30"].includes(posted) ? posted : undefined,
     country: iso(one("country")),
-    city: cityOf(iso(one("country")), one("city"))?.slug,
+    city: placeOf(iso(one("country")), one("city"))?.slug,
     pay: one("pay") === "1" ? "1" : undefined,
     ww: one("ww") === "1" ? "1" : undefined,
     visa: one("visa") === "1" ? "1" : undefined,
@@ -81,6 +81,7 @@ export function buildHref(base: string, current: Filters, change: Partial<Filter
   if (!("page" in change)) delete next.page;
   if (change.wp && change.wp !== "remote") delete next.from;
   if (next.from !== "US") delete next.st;
+  if ("country" in change && change.country !== current.country && !("city" in change)) delete next.city;
   const qs = new URLSearchParams();
   for (const k of FILTER_KEYS) {
     const v = next[k];
