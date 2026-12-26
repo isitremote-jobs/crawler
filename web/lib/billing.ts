@@ -260,3 +260,15 @@ export const MEMBER_PLANS: Plan[] = ["pro_trial", "pro_week", "pro_monthly", "pr
 export function checkoutPath(plan: Plan, tier: Tier): string | null {
   return MODE === "soon" || !hasPlan(plan, tier) ? null : `/checkout/${plan}?tier=${tier}`;
 }
+
+/** The tax line under a buy button (25 Dec 2026): Dodo adds tax at checkout, so show it before. India's GST is a flat 18%,
+ *  so its total is exact; elsewhere sales tax or VAT depends on the buyer's state or country. */
+export function taxNote(plan: Plan, tier: Tier): string {
+  const price = PRICES[tier]?.[plan] ?? "";
+  if (price.startsWith("₹")) {
+    const n = Number(price.replace(/[₹,]/g, ""));
+    const total = (n * 1.18).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    return `${price} + 18% GST = ₹${total}`;
+  }
+  return "Plus tax where it applies";
+}

@@ -1,6 +1,7 @@
 // Job alert emails: for every saved search that is due (instant for members, daily or weekly), find jobs posted since the last email and
-// send one email through Resend. Run after the daily crawl by .github/workflows/alerts.yml:
-//   node --experimental-strip-types scripts/alerts.mts [--dry-run]
+// send one email through Resend. Two workflows in the crawler repo run it, each with its own alerts, so none goes twice:
+//   alerts.yml          once a day: daily and weekly   node --experimental-strip-types scripts/alerts.mts [--dry-run]
+//   instant-alerts.yml  after every crawl: instant     node --experimental-strip-types scripts/alerts.mts --instant
 // Env: NEXT_PUBLIC_SUPABASE_URL, NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY (from .env.production), ALERTS_SECRET,
 // RESEND_API_KEY (without it the run is a dry run), ALERTS_FROM (default "IsItRemote alerts <alerts@isitremote.com>"),
 // INGEST_URL + INGEST_SECRET (job search runs on Cloudflare D1 through ingest/worker.js since 18 Dec 2026).
@@ -25,6 +26,9 @@ const { checkoutUrl, hasPlan, PRICE_TEST, pricesFor, starterPlan, starterTerms, 
 
 const SITE = "https://isitremote.com";
 const MAX_JOBS = 10;
+// Instant emails in one run. Resend's free plan sends 100 emails a day, shared with the daily alerts; what doesn't fit
+// goes out after the next crawl. Raise it with the Resend plan.
+const INSTANT_CAP = 8;
 
 // member and pitched come from alert_queue since 20 Dec; an older queue leaves them out, and then nothing is pitched.
 type Due = {
@@ -36,7 +40,22 @@ type Free = { pitch: boolean; email?: string; userId?: string };
 type Row = {
   id: number; title: string; company: string; location: string; workplace: number; worldwide: boolean; allowed: string[] | null; posted: string;
   salary_min: number | null; salary_max: number | null; salary_cur: string | null; salary_period: string | null;
+  /** When the crawler first saw it; an ingest Worker from before 26 Dec leaves it out. */
+  first_seen?: string;
 };
+
+/** The alerts one run handles: instant ones (longest waiting first) or all the others. A lapsed member's instant alert
+ *  comes back with member false and goes with the daily ones. */
+export function pickDue<T extends Pick<Due, "frequency" | "last_sent_at" | "member">>(due: T[], instant: boolean): T[] {
+  const isInstant = (d: T) => d.frequency === "instant" && d.member !== false;
+  const list = due.filter((d) => isInstant(d) === instant);
+  return instant ? list.sort((a, b) => Date.parse(a.last_sent_at) - Date.parse(b.last_sent_at)) : list;
+}
+
+/** Jobs we found since the last email. By first_seen, not the employer's date: a job posted at 09:30 and found at 13:40
+ *  is new to someone last emailed at 09:45. */
+export const newSince = <T extends Pick<Row, "posted" | "first_seen">>(rows: T[], since: string): T[] =>
+  rows.filter((r) => Date.parse(r.first_seen ?? r.posted) > Date.parse(since));
 
 function env(name: string): string {
   if (process.env[name]) return process.env[name]!;
@@ -105,7 +124,7 @@ export function render(due: Pick<Due, "id" | "name" | "frequency" | "unsub_token
   const where = place(f);
   // 20 Dec: "12 new jobs open to Malaysia today" says what's inside better than the alert's long name.
   const subject = (instant
-    ? `Just posted: ${n} ${noun} for ${due.name}. Apply early`
+    ? `${n} new ${noun} for ${due.name}. Apply early`
     : where
       ? `${n} new ${noun} ${where.phrase} ${due.frequency === "weekly" ? "this week" : "today"}`
       : `${n} new ${noun}: ${due.name}`).slice(0, 120);
@@ -130,7 +149,7 @@ export function render(due: Pick<Due, "id" | "name" | "frequency" | "unsub_token
     : "";
   const pitchUrl = noPrice ? `${SITE}/unlock?utm_source=alert&utm_medium=email` : buy ?? `${SITE}/pricing?utm_source=alert&utm_medium=email`;
   const intro = instant
-    ? `Posted in the last few hours for "${due.name}". Early applications are often read first, so apply while it's fresh:`
+    ? `New since our last check for "${due.name}". Early applications are often read first, so apply while it's fresh:`
     : `New jobs for "${due.name}" since your last ${due.frequency === "weekly" ? "weekly" : "daily"} alert:`;
   const text = [
     intro,
@@ -184,17 +203,22 @@ async function send(to: string, mail: ReturnType<typeof render>) {
 async function main() {
   if (!URL_ || !KEY || !SECRET || !INGEST || !INGEST_SECRET)
     throw new Error("Need NEXT_PUBLIC_SUPABASE_URL, NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY, ALERTS_SECRET, INGEST_URL and INGEST_SECRET.");
-  const due = await rpc<Due[]>("alert_queue", { p_secret: SECRET });
+  const instant = process.argv.includes("--instant");
+  const due = pickDue(await rpc<Due[]>("alert_queue", { p_secret: SECRET }), instant);
   let sent = 0, empty = 0, failed = 0;
   for (const d of due) {
+    if (instant && sent >= INSTANT_CAP) {
+      console.log(`::warning::instant alerts reached the limit of ${INSTANT_CAP} emails a run; the rest wait for the next check`);
+      break;
+    }
     const f = cleanFilters(d.params ?? {});
     delete f.page;
     f.sort = "new";
-    f.posted = d.frequency === "weekly" ? "7" : "1"; // instant: the last day, then only what's newer than the last email
+    // The employer's date only keeps old postings out (a newly added company brings years of them).
+    f.posted = d.frequency === "weekly" ? "7" : "3";
     try {
-      const res = await ingest<{ has_more: boolean; rows: Row[] }>("search_jobs", searchArgs(f, { limit: 50 }));
-      const since = new Date(d.last_sent_at).getTime();
-      const fresh = res.rows.filter((r) => new Date(r.posted).getTime() > since);
+      const res = await ingest<{ has_more: boolean; rows: Row[] }>("search_jobs", { ...searchArgs(f, { limit: 50 }), p_seen_after: d.last_sent_at });
+      const fresh = newSince(res.rows, d.last_sent_at);
       if (!fresh.length) {
         empty++;
         if (!DRY) await rpc("alert_sent", { p_secret: SECRET, p_id: d.id }); // nothing new: wait for the next window
@@ -218,7 +242,7 @@ async function main() {
       console.error(`#${d.id}: ${(e as Error).message.replace(/[^\s@"'<>]+@[^\s@"'<>]+/g, "<email>")}`); // logs are public (crawler repo)
     }
   }
-  console.log(`alerts: ${due.length} due, ${sent} ${DRY ? "would send" : "sent"}, ${empty} with nothing new, ${failed} failed${!RESEND ? " (no RESEND_API_KEY: dry run)" : ""}`);
+  console.log(`${instant ? "instant " : ""}alerts: ${due.length} due, ${sent} ${DRY ? "would send" : "sent"}, ${empty} with nothing new, ${failed} failed${!RESEND ? " (no RESEND_API_KEY: dry run)" : ""}`);
   if (failed && failed === due.length) process.exit(1);
 }
 

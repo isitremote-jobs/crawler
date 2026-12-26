@@ -1,6 +1,7 @@
 name: Job alerts
 
-# Daily emails and posts, moved here from the private repo on 23 Dec (free Actions minutes): job alerts,
+# Daily emails and posts, moved here from the private repo on 23 Dec (free Actions minutes): daily and weekly job alerts
+# (instant ones: instant-alerts.yml),
 # "closed on you", the contact-form digest, unfinished-checkout notes. Telegram has its own times: telegram.yml.
 on:
   schedule:

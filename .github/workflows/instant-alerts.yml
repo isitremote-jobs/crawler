@@ -1,0 +1,47 @@
+name: Instant alerts
+
+# Members' instant alerts: after every crawl (the full one and the five hot ones), email the new matches. Daily and
+# weekly alerts stay in alerts.yml, which leaves these out. A manual run is a dry run unless "send" is ticked.
+on:
+  workflow_run:
+    workflows: [crawl]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      send:
+        description: "Really send the emails"
+        type: boolean
+        default: false
+
+concurrency:
+  group: instant-alerts
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  send:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: web
+    env:
+      NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: ${{ secrets.SUPABASE_PUBLISHABLE_KEY }}
+      ALERTS_SECRET: ${{ secrets.ALERTS_SECRET }}
+      RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+      INGEST_URL: ${{ secrets.INGEST_URL }}
+      INGEST_SECRET: ${{ secrets.INGEST_SECRET }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # Public checkout product ids (they appear in every checkout link), so prices show per country.
+      - name: Price settings
+        env:
+          DODO_ENV: ${{ vars.DODO_ENV }}
+        run: printf '%s\n' "$DODO_ENV" | grep -E '^NEXT_PUBLIC_DODO_[A-Z_0-9]+=' >> "$GITHUB_ENV" || true
+      - run: node --experimental-strip-types --no-warnings scripts/alerts.mts --instant ${{ github.event_name == 'workflow_dispatch' && !inputs.send && '--dry-run' || '' }}
