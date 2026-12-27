@@ -22,7 +22,7 @@ try {
 } catch {
   // no file: prices fall back to Tier 1 and the pitch links to /pricing
 }
-const { checkoutUrl, hasPlan, PRICE_TEST, pricesFor, starterPlan, starterTerms, tierFor } = await import("../lib/billing.ts");
+const { checkoutUrl, PRICE_TEST, pricesFor, starterLabel, starterPlan, starterTerms, tierFor } = await import("../lib/billing.ts");
 
 const SITE = "https://isitremote.com";
 const TODAY_URL = `${SITE}/today?utm_source=alert&utm_medium=email`;
@@ -130,21 +130,21 @@ export function render(due: Pick<Due, "id" | "name" | "frequency" | "unsub_token
       ? `${n} new ${noun} ${where.phrase} ${due.frequency === "weekly" ? "this week" : "today"}`
       : `${n} new ${noun}: ${due.name}`).slice(0, 120);
   // Free accounts: their free applies every time; the 7-day pass once, at their own country's price (lib/tiers.ts).
-  // 24 Dec: Tier 1 gets the $1 trial instead, always with what it renews at. Without a known country the email names no
-  // price, so it can only offer the one that never renews.
+  // Tier 1 gets the $9 week (or the $1 trial while it is on), always with what it renews at. Without a known country the
+  // email names no price and links to the plans, which do.
   const tier = tierFor(where?.cc);
-  const starter = where ? starterPlan(tier) : "pro_week";
+  const starter = starterPlan(tier);
   // During the US price test this email can't know which price its reader was shown, so it names none and links to the
   // plans, which do (lib/priceTest.ts).
-  const noPrice = PRICE_TEST && where?.cc === "US";
-  const passOn = Boolean(free?.pitch && starter && (where || hasPlan("pro_week", tier)));
+  const noPrice = !where || (PRICE_TEST && where.cc === "US");
+  const passOn = Boolean(free?.pitch && starter);
   const buy = passOn && starter && !noPrice ? checkoutUrl(starter, { origin: SITE, tier, email: free?.email, userId: free?.userId }) : null;
   const passPrice = where && starter && !noPrice ? pricesFor(tier)[starter] : null;
   const freeLine = free ? `You can apply to ${FREE_PER_DAY} jobs a day free: open a job and press Apply.` : "";
   const pitchLine = passOn
     ? noPrice
       ? `Applying to more than ${FREE_PER_DAY}? Members get the apply link to every job.`
-      : starter === "pro_trial"
+      : starter && starter !== "pro_week"
       ? `Applying to more than ${FREE_PER_DAY}? Get the apply link to every job. ${starterTerms(starter, tier)}`
       : `Applying to more than ${FREE_PER_DAY}? The 7-day pass gives you the apply link to every job for a week${passPrice ? ` for ${passPrice}` : ""}, paid once, no renewal.`
     : "";
@@ -185,7 +185,7 @@ ${pitchLine
   ? `<div style="background:#fff4ee;border:1px solid #f2c7b5;border-radius:12px;padding:16px;margin:18px 0 0">
 <p style="margin:0 0 6px;font-size:15px">${esc(freeLine)}</p>
 <p style="margin:0 0 12px;font-size:15px;color:#4a443d">${esc(pitchLine)}</p>
-<a href="${esc(pitchUrl)}" style="display:inline-block;background:#E8502A;color:#fff;text-decoration:none;font-weight:600;padding:10px 16px;border-radius:999px;font-size:15px">${noPrice ? "See the plans" : `Get 7 days${passPrice ? ` for ${esc(passPrice)}` : ""}`}</a></div>`
+<a href="${esc(pitchUrl)}" style="display:inline-block;background:#E8502A;color:#fff;text-decoration:none;font-weight:600;padding:10px 16px;border-radius:999px;font-size:15px">${noPrice ? "See the plans" : esc(starter ? starterLabel(starter, tier) : "See the plans")}</a></div>`
   : ""}
 <p style="color:#8a8177;font-size:12px;margin-top:24px">You get this ${instant ? "as new jobs appear" : due.frequency} because you saved this search on IsItRemote.
 <a href="${SITE}/account" style="color:#8a8177">Manage alerts</a> · <a href="${esc(unsub)}" style="color:#8a8177">Stop this alert</a></p>

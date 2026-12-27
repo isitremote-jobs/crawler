@@ -6,7 +6,7 @@
 // components/BuyButton.tsx, and public.checkout_email_starts for people not signed in who filled the optional email box
 // (components/CheckoutEmail.tsx). Without either there is no address: Dodo sends none for an unpaid session.
 import { readFileSync } from "node:fs";
-import { PRICES, type Plan } from "../lib/billing.ts";
+import { PRICES, TRIAL_ON, type Plan } from "../lib/billing.ts";
 import type { Tier } from "../lib/tiers.ts";
 
 const SITE = "https://isitremote.com";
@@ -43,6 +43,7 @@ async function rpc<T>(fn: string, args: Record<string, unknown>): Promise<T> {
 
 const NAMES: Record<string, string> = {
   pro_week: "7-day pass",
+  pro_weekly: "weekly membership",
   pro_trial: "7-day trial",
   pro_monthly: "monthly membership",
   pro_quarterly: "3-month membership",
@@ -55,14 +56,16 @@ export function renderNudge(d: Pick<Due, "user_id" | "token" | "plan" | "tier">)
   // Rows without an account (the optional email box) unsubscribe by their row token alone.
   const unsub = `${SITE}/api/alerts/unsubscribe?kind=checkout${d.user_id ? `&u=${d.user_id}` : ""}&t=${d.token}`;
   const why = d.user_id ? "you started a checkout on isitremote.com while signed in" : "you gave this email at checkout on isitremote.com";
-  const name = NAMES[d.plan] ?? "membership";
+  // A trial opened before it was switched off can't be bought any more, so that email names no plan and no price.
+  const gone = d.plan === "pro_trial" && !TRIAL_ON;
+  const name = gone ? "membership" : (NAMES[d.plan] ?? "membership");
   const listed = PRICES[d.tier ?? "usd"]?.[d.plan] ?? PRICES.usd[d.plan];
   const price = d.plan === "pro_trial" ? `${listed} for 7 days, then ${PRICES[d.tier ?? "usd"].pro_monthly} a month` : listed;
   // Opened on another device, the page still shows the price this email names (lib/priceTest.ts).
   const link = `${SITE}/unlock?utm_source=checkout-email${d.tier === "us29" ? "&pg=29x" : !d.tier || d.tier === "usd" ? "&pg=15x" : ""}`;
   const subject = `Your IsItRemote checkout didn't go through`;
   const lines = [
-    `You opened checkout for the ${name} (${price}) but it wasn't finished.`,
+    `You opened checkout for the ${name}${gone ? "" : ` (${price})`} but it wasn't finished.`,
     `If something got in the way (the card, the price, the currency, a payment method you'd rather use), just reply and tell us. We read every reply.`,
     `If you still want it, you can pick up where you left off here:`,
   ];

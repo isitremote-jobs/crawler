@@ -41,7 +41,7 @@ export function articleFor29(html: string): string | null {
   const out = html
     .replace(/\$15 a month \(\$29 a quarter, \$79 a year\)/g, "$$29 a month ($$79 a year)")
     .replace(/\$15 a month, \$29 (?:a quarter|every 3 months),? or \$79 a year/g, "$$29 a month or $$79 a year")
-    .replace(/\$15 a month or \$29 every 3 months/g, "$$29 a month")
+    .replace(/\$15 a month or \$29 (?:every 3|for three) months/g, "$$29 a month")
     .replace(/\$15 a month(?! against|, \$29)/g, "$$29 a month");
   return /\$15(?![0-9.])/.test(out) ? null : out;
 }

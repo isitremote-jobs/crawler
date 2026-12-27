@@ -81,6 +81,11 @@ export const PRICE_TEST = MODE !== "soon" && testRuns({
   off: process.env.NEXT_PUBLIC_DODO_PRICE_TEST,
 });
 
+/** 27 Dec 2026: the $1 trial's on/off switch. Off, nothing on the site or in emails offers it and its checkout link leads to
+ *  /pricing; people first see the $9 week instead. To sell it again set NEXT_PUBLIC_DODO_TRIAL=on and deploy. The product
+ *  IDs stay either way, so a trial already bought keeps being recognised. */
+export const TRIAL_ON = process.env.NEXT_PUBLIC_DODO_TRIAL === "on";
+
 /** The tier a visitor from `country` is sold: their own once its products exist in Dodo, Tier 1 until then. With their
  *  cookies, also the price test's group; on a page use lib/visitorTier.ts. */
 export function tierFor(country: string | null | undefined, cookies?: string | null): Tier {
@@ -91,6 +96,7 @@ export function tierFor(country: string | null | undefined, cookies?: string | n
 
 /** The product sold for a plan in a tier: the tier's own, else Tier 1's. */
 function productFor(plan: Plan, tier: Tier): string {
+  if (plan === "pro_trial" && !TRIAL_ON) return "";
   // The trial renews at the Tier 1 monthly price, so it is never a fallback for a cheaper country.
   if (plan === "pro_trial" || plan === "pro_weekly") return PRODUCTS[plan][tier];
   if (tier === "us29" && (plan === "pro_monthly" || plan === "pro_quarterly")) return PRODUCTS[plan].us29;
@@ -109,17 +115,27 @@ export function hasPlan(plan: Plan, tier: Tier = "usd"): boolean {
   return Boolean(productFor(plan, tier));
 }
 
-/** The small first purchase in a tier: the $1 trial where it is sold, else the 7-day pass, else none. */
-export function starterPlan(tier: Tier): "pro_trial" | "pro_week" | null {
-  return hasPlan("pro_trial", tier) ? "pro_trial" : hasPlan("pro_week", tier) ? "pro_week" : null;
+export type StarterPlan = "pro_trial" | "pro_weekly" | "pro_week";
+
+/** The plan shown first in a tier: the $1 trial while it is switched on, else the $9 week (Tier 1), else the one-time
+ *  7-day pass (every other tier), else none. */
+export function starterPlan(tier: Tier): StarterPlan | null {
+  return (["pro_trial", "pro_weekly", "pro_week"] as const).find((p) => hasPlan(p, tier)) ?? null;
 }
 
 /** What a starter plan costs and when it charges again, for the line next to every button that sells it. */
-export function starterTerms(plan: "pro_trial" | "pro_week", tier: Tier): string {
+export function starterTerms(plan: StarterPlan, tier: Tier): string {
   const p = pricesFor(tier);
+  if (plan === "pro_weekly") return `${p.pro_weekly} a week until you cancel. Tax is added where it applies.`;
   return plan === "pro_trial"
     ? `${p.pro_trial} today for 7 days, then ${p.pro_monthly} a month until you cancel. Cancel in the first 7 days and you pay nothing more. Tax is added where it applies.`
     : `${p.pro_week} for 7 days, paid once, no renewal.`;
+}
+
+/** A starter plan's button text. "Try" only for the trial: the $9 week renews, so it says "a week". */
+export function starterLabel(plan: StarterPlan, tier: Tier): string {
+  const price = pricesFor(tier)[plan];
+  return plan === "pro_trial" ? `Try 7 days for ${price}` : plan === "pro_weekly" ? `All apply links ${price}/week` : `Get 7 days for ${price}`;
 }
 
 /** Which plan a Dodo product ID belongs to (for showing a member their plan). */
@@ -183,20 +199,6 @@ export function monthlyEquivalent(price: string, months: number): string {
   const sym = price.replace(/[0-9.,]+$/, "");
   const n = Number(price.replace(/[^0-9.]/g, "")) / months;
   return `${sym}${sym === "₹" ? Math.round(n) : n.toFixed(2)}`;
-}
-
-/** How many months of the monthly plan a year's membership costs, to the nearest month ("12 months for the price of about 5"). */
-export function yearInMonths(tier: Tier): number {
-  const p = pricesFor(tier);
-  const num = (x: string) => Number(x.replace(/[^0-9.]/g, ""));
-  return Math.round(num(p.pro_yearly) / num(p.pro_monthly));
-}
-
-/** The founding-price monthly in a tier: the code's discount off that tier's monthly price ("$9", "₹239.40"). */
-export function foundingMonthly(tier: Tier): string {
-  const price = pricesFor(tier).pro_monthly;
-  const n = Math.round(Number(price.replace(/[^0-9.]/g, "")) * (100 - FOUNDING.off)) / 100;
-  return `${price.replace(/[0-9.,]+$/, "")}${Number.isInteger(n) ? n : n.toFixed(2)}`;
 }
 
 export function billingMode() {
@@ -279,5 +281,5 @@ export function taxNote(plan: Plan, tier: Tier): string {
     const total = (n * 1.18).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     return `${price} + 18% GST = ₹${total}`;
   }
-  return "Plus tax where it applies";
+  return "Plus tax";
 }
