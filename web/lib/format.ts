@@ -22,10 +22,17 @@ function compact(n: number): string {
   return String(n);
 }
 
-export function salaryText(j: { salary_min?: number | null; salary_max?: number | null; salary_cur?: string | null; salary_period?: string | null }): string {
+type Pay = { salary_min?: number | null; salary_max?: number | null; salary_cur?: string | null; salary_period?: string | null };
+/** False for no pay and for placeholders like "₹1 a year": some companies fill the field with 1 (27 Dec 2026). */
+export function realPay(j: Pay): boolean {
+  const top = Math.max(j.salary_min ?? 0, j.salary_max ?? 0);
+  return top > 1 && ((j.salary_period || "y") !== "y" || top >= 1000);
+}
+
+export function salaryText(j: Pay): string {
+  if (!realPay(j)) return "";
   const lo = j.salary_min ?? null;
   const hi = j.salary_max ?? null;
-  if (!lo && !hi) return "";
   const cur = (j.salary_cur || "USD").trim();
   const sym = SYMBOL[cur] ?? `${cur} `;
   const range = lo && hi && lo !== hi ? `${sym}${compact(lo)}–${compact(hi)}` : `${sym}${compact((hi || lo) as number)}`;
