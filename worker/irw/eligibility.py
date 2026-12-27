@@ -117,7 +117,14 @@ US_STATE_NAMES = re.compile(
     r"|washington|west virginia|wisconsin|wyoming)\b",
     re.IGNORECASE,
 )
-NOT_A_COUNTRY = re.compile(r"\bnew mexico\b", re.IGNORECASE)  # a US state, not MX
+NOT_A_COUNTRY = re.compile(r"\bnew mexico\b|\bnew britain\b", re.IGNORECASE)  # a US state and a US city, not MX / GB
+# "Poland, OH", "Mexico, Missouri": a US town with a country's name. State codes that are also country codes a list could
+# hold ("Mexico, CO") are left out.
+US_TOWN = re.compile(
+    r"\b(?i:poland|peru|mexico|brazil|denmark|norway|sweden|holland|china|scotland|england|ireland|italy|cyprus)\s*,\s*"
+    r"(?:(?:OH|NY|CT|MO|ME|WI|KS|TX|IA|KY|MI|NJ|WV|FL|OK|NE|OR|VT)\b|(?i:ohio|new york|connecticut|missouri|maine|wisconsin"
+    r"|kansas|texas|iowa|kentucky|michigan|new jersey|indiana|illinois|west virginia|florida|oklahoma|nebraska)\b)"
+)
 AMERICA_REGION = re.compile(r"\b(?:latin|south|central|north)\s+america\b|\bamericas\b", re.IGNORECASE)  # regions, not US
 
 # US states/cities in a location strongly imply US-only for onsite or "Remote, CA" style strings.
@@ -128,6 +135,10 @@ US_HINTS = re.compile(
     re.IGNORECASE,
 )
 
+_CA_PROVINCE = re.compile(
+    r"^\s*(?:ON|QC|BC|AB|MB|SK|NS|NB|NL|PE)\b|\b(?i:ontario|qu[eé]bec|british columbia|alberta|manitoba|saskatchewan"
+    r"|nova scotia|new brunswick)\b"
+)
 # A city alone in the location ("Berlin; Leipzig") still places the job.
 CITY_COUNTRY = {
     "berlin": "DE", "münchen": "DE", "munich": "DE", "hamburg": "DE", "frankfurt": "DE", "köln": "DE", "cologne": "DE",
@@ -193,6 +204,8 @@ SHIPBOARD = re.compile(r"\b(?:cruises?|cruise lines?|voyages|on ?board|vessels?|
 # Title says the job itself is worldwide: "AI Research Engineer - 100% Remote Worldwide" beats a list of sample cities.
 TITLE_WORLDWIDE = re.compile(r"\bremote\W{1,3}(?:worldwide|anywhere|global(?:ly)?)\b|\b(?:worldwide|anywhere|global)\W{1,3}remote\b"
                              r"|\bwork from anywhere\b", re.IGNORECASE)
+WFA_ONLY = re.compile(r"work from anywhere", re.IGNORECASE)
+ANY_OFFICE = re.compile(r"\bany location\b", re.IGNORECASE)
 # "Senior Engineer - Remote, Latin America": the place right after "remote" in a title is where the job is open.
 TITLE_REMOTE_PLACE = re.compile(r"\bremote\s*(?:[,:(\-–—|/]\s*|\s(?:in|within|from)\s+)(?:only\s+)?(?P<p>[^()|;\[\]]{2,40})",
                                 re.IGNORECASE)
@@ -315,6 +328,8 @@ def _worldwide_in_body(body: str, e: Eligibility) -> str | None:
             continue
         if m.group(0).lower() == "anywhere in the world" and not ABOUT_WORK.search(body[max(0, m.start() - 50):m.start()]):
             continue
+        if re.match(r"\s+(?:policy|policies|days?|weeks?|months?)\b", body[m.end():m.end() + 12], re.IGNORECASE):
+            continue  # "hybrid working and a work from anywhere policy" is a perk
         after = AFTER_ANYWHERE.match(body, m.end())
         if after:
             place = after.group(1) + "."  # keeps "U.S." whole
@@ -377,14 +392,19 @@ def names_india(text: str) -> bool:
 
 _NAMES_US = re.compile(r"\b(?:US|USA|U\.S\.A?\.?)(?![a-z])|\bunited states\b", re.IGNORECASE)
 _STATE_CODE_NEAR = re.compile(rf"\b(?:{'|'.join(c for c in US_STATES if c not in STATE_OR_COUNTRY)})\b")
+_ANY_STATE = re.compile(rf"\b(?:{'|'.join(US_STATES)})\b")
 _REMOTE_STATE = re.compile(
     rf"remote\s*[-\u2013:]\s*(?:{'|'.join(c for c in US_STATES if c not in STATE_OR_COUNTRY)})\b", re.I
 )
 
 
-def _is_us_state(text: str, m: re.Match[str]) -> bool:
-    """True when the "IN" / "DE" at ``m`` is the US state, not the country."""
+def _is_us_state(text: str, m: re.Match[str], home: str | None = None) -> bool:
+    """True when the "IN" / "DE" at ``m`` is the US state, not the country. ``home`` = the ATS's own country field."""
     before, after = text[:m.start()], text[m.end():]
+    abroad = names_india(text) if m.group(0) == "IN" else any(c == "DE" and n in text.lower() for n, c in CITY_COUNTRY.items())
+    # 27 Dec 2026: "RI - Work from home; DE - Work from home; IN - Work from home" (CVS Health) read as Germany and India.
+    if not abroad and (home == "US" or len(set(_STATE_CODE_NEAR.findall(text))) >= 2):
+        return True
     if _NAMES_US.search(text) or re.match(r"\s+\d{5}\b", after):
         return True
     # "Remote (SC, NC, IL, CO, DE, MD, OH)": the neighbours are state codes.
@@ -402,8 +422,9 @@ def _is_us_state(text: str, m: re.Match[str]) -> bool:
     return m.group(0) == "IN" and len(text) <= 160 and not names_india(text) and bool(_NOT_A_PLACE.sub("", text))
 
 
-def _find_countries(text: str, *, allow_codes: bool) -> set[str]:
+def _find_countries(text: str, *, allow_codes: bool, home: str | None = None) -> set[str]:
     found: set[str] = set()
+    text = US_TOWN.sub(" ", text)
     low = f" {AMERICA_REGION.sub(' ', NOT_A_COUNTRY.sub(' ', text.lower()))} "
     for code, names in COUNTRIES.items():
         for name in names:
@@ -413,7 +434,7 @@ def _find_countries(text: str, *, allow_codes: bool) -> set[str]:
     if allow_codes:
         for m in re.finditer(r"\b[A-Z]{2,3}\b", text):
             tok = m.group(0)
-            if tok in UPPER_CODES and tok != "EU" and not (tok in STATE_OR_COUNTRY and _is_us_state(text, m)):
+            if tok in UPPER_CODES and tok != "EU" and not (tok in STATE_OR_COUNTRY and _is_us_state(text, m, home)):
                 found.add(CODE_ALIASES.get(tok, tok))
     return found
 
@@ -485,9 +506,35 @@ def _remote_in_body(body: str) -> bool:
     return any(not PERK.search(body[max(0, m.start() - 60):m.end() + 40]) for m in REMOTE.finditer(body))
 
 
+_REST_STATE = re.compile(rf"\s*({'|'.join(US_STATES)})\b")
+
+
 def _city_countries(location: str) -> set[str]:
     """Countries of the known cities in a location like "Berlin; Leipzig; München"."""
-    return {c for seg in re.split(r"[;|/]", location) if (c := CITY_COUNTRY.get(seg.split(",")[0].strip().lower()))}
+    out = set()
+    for seg in re.split(r"[;|/]", location):
+        city, _, rest = seg.partition(",")
+        c = CITY_COUNTRY.get(city.strip().lower())
+        if c and c != "CA" and _CA_PROVINCE.search(rest):  # "London, Ontario"
+            c = "CA"
+        elif c and c != "US" and (US_STATE_NAMES.search(rest) or ((st := _REST_STATE.match(rest)) and st.group(1) != c)):
+            c = "US"  # "Paris, TX"
+        if c:
+            out.add(c)
+    return out
+
+
+# Words in a location that name no place; what is left after them is a place ("Anywhere in Québec", "Iraq (Anywhere)").
+_NO_PLACE = re.compile(
+    r"\b(?:anywhere|worldwide|world-wide|weltweit|global(?:ly)?|all countries|any (?:country|timezone)|fully distributed"
+    r"|location[- ]independent|in the world|(?:100\s?%|fully)?\s*remote(?:ly)?|home[- ]based|work(?:ing)?|from|home|position|only)\b|[\W\d_]",
+    re.IGNORECASE,
+)
+
+
+def _open_segment(location: str) -> bool:
+    """True when one listed place is only "Worldwide" / "Remote (Global)" / "Work from anywhere"."""
+    return any(WORLDWIDE.search(s) and not _NO_PLACE.sub("", s) for s in re.split(r"[;|]", location))
 
 
 def classify(
@@ -497,17 +544,32 @@ def classify(
     description: str = "",
     workplace_hint: str | None = None,
     remote_hint: bool | None = None,
+    country_hint: str | None = None,
 ) -> Eligibility:
     """``workplace_hint``/``remote_hint`` come from structured ATS fields (Ashby/Lever workplaceType,
-    Recruitee remote, Workable telecommuting) and win over text."""
+    Recruitee remote, Workable telecommuting) and win over text. ``country_hint`` = the ISO-2 country in the ATS's own
+    field: it settles what a location line leaves open, and never replaces a country the line names."""
+    home = country_hint if country_hint and country_hint != "XX" else None
     e = Eligibility()
     head = f"{title} | {location}"
     body = description[:6000]
 
     # Where: the location field is the strongest signal.
-    e.countries |= _find_countries(location, allow_codes=True)
+    e.countries |= _find_countries(location, allow_codes=True, home=home)
     e.regions |= _find_regions(location, allow_codes=True)
+    # "Buenos Aires, AR", "Bogotá, CO", "Sliema, MT", "Perth, WA": the code is the country (or an Australian state), not a US one.
+    code = re.search(r",\s*([A-Z]{2})\s*$", location)
+    if home not in (None, "US", "CA") and code and not e.countries and not US_HINTS.search(location) \
+            and (code.group(1) == home or (home == "AU" and code.group(1) == "WA")):
+        e.countries.add(home)
     if (US_HINTS.search(location) or US_STATE_SUFFIX.search(location) or US_STATE_NAMES.search(location) or _US_STATE_LIST.search(location)) and not e.countries:
+        e.countries.add("US")
+    # "Telecommuter GA; Telecommuter MN; Telecommuter DE": a list of state codes with no country is the US.
+    # With the US as the ATS's country, one code is enough ("Remote-DE"), also beside places abroad ("Austin, TX; Berlin, DE").
+    if home == "US":
+        if (_STATE_CODE_NEAR if e.countries else _ANY_STATE).search(location) and not names_india(location):
+            e.countries.add("US")
+    elif not e.countries and not names_india(location) and len(set(_STATE_CODE_NEAR.findall(location))) >= 3:
         e.countries.add("US")
     cities = _city_countries(location)
     if e.countries or e.regions:  # "Paris; Madrid; Malta": every listed place counts
@@ -559,7 +621,15 @@ def classify(
         if not (e.countries or e.regions or WORLDWIDE.search(title)):
             e.regions |= _find_regions(title, allow_codes=True)
     if WORLDWIDE.search(location) and not (e.countries or e.regions):
-        e.worldwide = True
+        # "Any Location / Remote" is an ATS label for "any of our offices" (27 Dec 2026: 110 jobs of a US government
+        # contractor were called worldwide), and "Iraq (Anywhere)" is one country: the ATS's country says which.
+        if ANY_OFFICE.search(location) or (home and not _open_segment(location)):
+            if home:
+                e.countries.add(home)
+        elif re.search(r"\bcontiguous\b", location, re.IGNORECASE):
+            e.countries.add("US")
+        else:
+            e.worldwide = True
         e.evidence = location
     if e.workplace == "remote" and (m := TITLE_WORLDWIDE.search(title)):
         # "Remote (Anywhere in the U.S.)", "100% remote Worldwide - LATAM": the place after it wins, unless it is only
@@ -571,6 +641,8 @@ def classify(
         if cs or rs:
             e.countries |= cs
             e.regions |= rs
+        elif WFA_ONLY.fullmatch(m.group(0)) and (e.countries or e.regions):
+            pass  # "Dietitian - Work from Anywhere" posted in Wyoming: from home, in the country the location names
         else:
             e.worldwide, e.countries, e.regions, e.evidence = True, set(), set(), m.group(0)
 
@@ -632,6 +704,9 @@ def classify(
 
     if not (e.worldwide or e.countries or e.regions or e.timezone):
         e.countries |= cities
+    # "Managua, Nicaragua" + "anywhere in LATAM": our region list leaves these smaller countries out.
+    if e.regions & {"LATAM", "AMERICAS"} and home in {"NI", "PA", "BZ", "GY", "SR", "PR", "CU", "HT", "JM", "TT"}:
+        e.countries.add(home)
 
     # US-only employment terms (W-2, 1099, ITAR, US state licensure) beat a vague "anywhere".
     if e.workplace == "remote" and (e.worldwide or not (e.countries or e.regions)):

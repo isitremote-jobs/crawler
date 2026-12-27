@@ -325,7 +325,7 @@ def country_of(location: str, hint: str | None = None) -> str | None:
     if hint:
         h = hint.strip()
         if len(h) == 2 and h.isalpha():
-            return h.upper()
+            return {"UK": "GB"}.get(h.upper(), h.upper())  # some boards send "UK"; the ISO code is GB
         if len(h) == 3 and h.upper() in ("USA", "GBR", "CAN", "IND", "DEU", "FRA", "AUS", "BRA", "MEX", "ESP", "NLD"):
             return {"USA": "US", "GBR": "GB", "CAN": "CA", "IND": "IN", "DEU": "DE", "FRA": "FR", "AUS": "AU",
                     "BRA": "BR", "MEX": "MX", "ESP": "ES", "NLD": "NL"}[h.upper()]

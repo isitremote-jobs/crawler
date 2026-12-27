@@ -217,7 +217,8 @@ def to_row(p: Posting, b: Board) -> dict[str, Any] | None:
     p.employment_text = str(p.employment_text or "")
     title = str(p.title).strip()
     e = classify(title=title, location=p.location, description=p.description,
-                 workplace_hint="remote" if p.always_remote else p.workplace_hint, remote_hint=p.remote_hint)
+                 workplace_hint="remote" if p.always_remote else p.workplace_hint, remote_hint=p.remote_hint,
+                 country_hint=country_of("", p.country_hint))
     allowed: set[str] = set()
     worldwide = e.worldwide
     if p.allowed_hint is not None:  # aggregator lists countries explicitly
