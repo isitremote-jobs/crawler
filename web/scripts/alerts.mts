@@ -25,6 +25,7 @@ try {
 const { checkoutUrl, hasPlan, PRICE_TEST, pricesFor, starterPlan, starterTerms, tierFor } = await import("../lib/billing.ts");
 
 const SITE = "https://isitremote.com";
+const TODAY_URL = `${SITE}/today?utm_source=alert&utm_medium=email`;
 const MAX_JOBS = 10;
 // Instant emails in one run. Resend's free plan sends 100 emails a day, shared with the daily alerts; what doesn't fit
 // goes out after the next crawl. Raise it with the Resend plan.
@@ -148,6 +149,8 @@ export function render(due: Pick<Due, "id" | "name" | "frequency" | "unsub_token
       : `Applying to more than ${FREE_PER_DAY}? The 7-day pass gives you the apply link to every job for a week${passPrice ? ` for ${passPrice}` : ""}, paid once, no renewal.`
     : "";
   const pitchUrl = noPrice ? `${SITE}/unlock?utm_source=alert&utm_medium=email` : buy ?? `${SITE}/pricing?utm_source=alert&utm_medium=email`;
+  // 27 Dec: the daily email links to "Your jobs today" (app/today): the best of the last day across all their alerts.
+  const daily = due.frequency === "daily";
   const intro = instant
     ? `New since our last check for "${due.name}". Early applications are often read first, so apply while it's fresh:`
     : `New jobs for "${due.name}" since your last ${due.frequency === "weekly" ? "weekly" : "daily"} alert:`;
@@ -156,6 +159,7 @@ export function render(due: Pick<Due, "id" | "name" | "frequency" | "unsub_token
     "",
     ...items.flatMap((i) => [`${i.title}`, `${i.sub}`, i.url, ""]),
     more ? `More: ${SITE}/?${new URLSearchParams(f as Record<string, string>)}` : "",
+    ...(daily ? [`Your best new jobs today, with a fit score: ${TODAY_URL}`] : []),
     "",
     ...(freeLine ? [freeLine] : []),
     ...(pitchLine ? [pitchLine, pitchUrl, ""] : freeLine ? [""] : []),
@@ -175,6 +179,7 @@ ${items
   )
   .join("\n")}
 ${more ? `<p><a href="${SITE}/?${esc(new URLSearchParams(f as Record<string, string>).toString())}" style="color:#E8502A">See all new matches</a></p>` : ""}
+${daily ? `<p style="margin:14px 0 0"><a href="${TODAY_URL}" style="color:#E8502A;font-weight:600;text-decoration:none">\u2600\ufe0f Your best new jobs today, with a fit score \u2192</a></p>` : ""}
 ${freeLine && !pitchLine ? `<p style="color:#6b6359;font-size:14px;margin:16px 0 0">${esc(freeLine)}</p>` : ""}
 ${pitchLine
   ? `<div style="background:#fff4ee;border:1px solid #f2c7b5;border-radius:12px;padding:16px;margin:18px 0 0">

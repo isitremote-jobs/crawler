@@ -5,8 +5,9 @@
 
 The crawl only gets a logo where the job feed carries one (about 1 company in 10). This pass asks the ingest Worker
 for companies without a logo (logo_queue), reads one page per company on the job-board system it uses, and saves what
-it finds (set_logos). A company with no logo is marked as checked and asked again after 30 days. We store the link
-to the image on the job-board system's own CDN, never a copy. Env: INGEST_URL, INGEST_SECRET (as irw.crawl).
+it finds (set_logos). When the board has no logo, or is one we cannot read (Workday, Rippling...), it uses the icon of
+the company's own website (irw.logos_site). A company with no logo is marked as checked and asked again after 30 days. We store the link
+to the image, never a copy. Env: INGEST_URL, INGEST_SECRET (as irw.crawl).
 """
 
 from __future__ import annotations
@@ -40,6 +41,7 @@ PAGES: dict[str, list[str]] = {
     "pinpoint": ["https://{t}.pinpointhq.com/"],
     "smartrecruiters": ["https://api.smartrecruiters.com/v1/companies/{t}/postings?limit=1"],
 }
+WIKI_UA = "IsItRemoteBot/0.1 (https://isitremote.com/bot; logo lookup)"
 PER_ATS = 4  # requests in flight per job-board system
 
 
@@ -150,31 +152,46 @@ async def patient(ing: Ingest, fn: str, body: dict[str, Any]) -> Any:
 
 
 async def run(args: argparse.Namespace) -> dict[str, Any]:
+    from irw.logos_site import site_logo  # here: logos_site imports logos_wiki, which imports this module
+
     env = load_env()
     ing = Ingest(env, dry_run=False)
     ats = [a for a in (args.ats.split(",") if args.ats else PAGES) if a in PAGES]
     sems = {a: asyncio.Semaphore(PER_ATS) for a in ats}
+    sites = asyncio.Semaphore(24)
     stats: Counter[str] = Counter()
     found: Counter[str] = Counter()
     after, left = 0, args.limit or 10**9
-    async with httpx.AsyncClient(timeout=20, follow_redirects=True, headers={"User-Agent": UA, "Accept-Language": "en"}) as client:
+    async with (httpx.AsyncClient(timeout=20, follow_redirects=True, headers={"User-Agent": UA, "Accept-Language": "en"}) as client,
+                httpx.AsyncClient(timeout=20, headers={"User-Agent": WIKI_UA}) as wiki):
 
         async def one(row: dict[str, Any]) -> dict[str, Any] | None:
-            async with sems[row["ats"]]:
-                logo, checked = await find_logo(client, row["ats"], row["token"])
-                await asyncio.sleep(0.2)
+            logo, checked, src = None, True, row["ats"] or "site"
+            if row["ats"]:
+                async with sems[row["ats"]]:
+                    logo, checked = await find_logo(client, row["ats"], row["token"])
+                    await asyncio.sleep(0.2)
+            if not logo and checked and row.get("name"):
+                async with sites:
+                    try:
+                        logo, how = await asyncio.wait_for(site_logo(client, wiki, row["slug"], row["name"], row.get("url")), 60)
+                    except TimeoutError:
+                        checked, how = False, ""
+                src = "site" if logo else src
+                if logo and args.show:
+                    print(f"  {how}")
             stats["asked"] += 1
-            stats[f"asked_{row['ats']}"] += 1
+            stats[f"asked_{row['ats'] or 'site'}"] += 1
             if logo:
-                found[row["ats"]] += 1
+                found[src] += 1
                 if args.show:
-                    print(f"  {row['ats']:<16}{row['slug']:<40}{logo[:110]}")
+                    print(f"  {src:<16}{row['slug']:<40}{logo[:110]}")
             elif not checked:
                 stats["busy"] += 1
             return {"slug": row["slug"], "logo_url": logo} if checked else None
 
         while left > 0:
-            queue = await patient(ing, "logo_queue", {"p_ats": ats, "p_after": after, "p_limit": min(200, left)}) or []
+            queue = await patient(ing, "logo_queue", {"p_ats": ats, "p_after": after, "p_limit": min(200, left), "p_sites": not args.ats}) or []
             if not queue:
                 break
             after, left = queue[-1]["id"], left - len(queue)
@@ -185,7 +202,7 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
             print(f"asked {stats['asked']}, logos {sum(found.values())}, busy {stats['busy']}", flush=True)
     await ing.close()
     return {"asked": stats["asked"], "logos": sum(found.values()), "busy": stats["busy"],
-            "by_ats": {a: f"{found[a]}/{stats[f'asked_{a}']}" for a in ats if stats[f"asked_{a}"]}}
+            "by_ats": {a: f"{found[a]}/{stats[f'asked_{a}']}" for a in [*ats, "site"] if stats[f"asked_{a}"]}}
 
 
 def main(argv: list[str] | None = None) -> None:

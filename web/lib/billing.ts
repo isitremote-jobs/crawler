@@ -6,7 +6,7 @@ import { sees29, testRuns } from "./priceTest.ts";
 import { tierOf, type Tier } from "./tiers.ts";
 
 export type { Tier };
-export type Plan = "pro_week" | "pro_trial" | "pro_monthly" | "pro_quarterly" | "pro_pass" | "pro_yearly" | "featured" | "sponsor" | "home_week" | "home_month";
+export type Plan = "pro_week" | "pro_weekly" | "pro_trial" | "pro_monthly" | "pro_quarterly" | "pro_pass" | "pro_yearly" | "featured" | "sponsor" | "home_week" | "home_month";
 
 const MODE = (process.env.NEXT_PUBLIC_DODO_MODE || "soon") as "soon" | "test" | "live";
 
@@ -23,6 +23,9 @@ const PRODUCTS: Record<Plan, Record<Tier, string>> = {
   // 24 Dec: the monthly membership with a first week for $1 (a Dodo paid trial: 7 days, then the monthly price until
   // cancelled). Tier 1 only; the other tiers keep their one-time 7-day pass.
   pro_trial: { usd: process.env.NEXT_PUBLIC_DODO_PRO_TRIAL || "", inr: "", t2: "", t3: "", us29: process.env.NEXT_PUBLIC_DODO_PRO_TRIAL_US29 || "" },
+  // 27 Dec: a membership billed $9 every week (as HireWebs sells), for people who expect a job within weeks. Tier 1
+  // only, both price-test groups; never a fallback for cheaper countries, where $9 a week is more than their month.
+  pro_weekly: { usd: process.env.NEXT_PUBLIC_DODO_PRO_WEEKLY || "", inr: "", t2: "", t3: "", us29: process.env.NEXT_PUBLIC_DODO_PRO_WEEKLY || "" },
   pro_monthly: {
     usd: process.env.NEXT_PUBLIC_DODO_PRO_MONTHLY || "",
     inr: process.env.NEXT_PUBLIC_DODO_PRO_MONTHLY_INR || "",
@@ -58,13 +61,13 @@ const PRODUCTS: Record<Plan, Record<Tier, string>> = {
 // List prices per tier (lib/tiers.ts). Tier 1 keeps the full price. In every tier quarterly is about two months
 // and yearly about five months of that tier's monthly, as in Tier 1. Employer products (featured, sponsor) are USD only.
 export const PRICES: Record<Tier, Record<Plan, string>> = {
-  usd: { pro_week: "$3", pro_trial: "$1", pro_monthly: "$15", pro_quarterly: "$29", pro_pass: "$29", pro_yearly: "$79", featured: "$49", sponsor: "$29", home_week: "$29", home_month: "$89" },
-  inr: { pro_week: "₹99", pro_trial: "$1", pro_monthly: "₹399", pro_quarterly: "₹799", pro_pass: "₹799", pro_yearly: "₹1,999", featured: "$49", sponsor: "$29", home_week: "$29", home_month: "$89" },
-  t2: { pro_week: "$2", pro_trial: "$1", pro_monthly: "$8", pro_quarterly: "$16", pro_pass: "$29", pro_yearly: "$42", featured: "$49", sponsor: "$29", home_week: "$29", home_month: "$89" },
-  t3: { pro_week: "$1.50", pro_trial: "$1", pro_monthly: "$5", pro_quarterly: "$10", pro_pass: "$29", pro_yearly: "$25", featured: "$49", sponsor: "$29", home_week: "$29", home_month: "$89" },
+  usd: { pro_week: "$3", pro_weekly: "$9", pro_trial: "$1", pro_monthly: "$15", pro_quarterly: "$29", pro_pass: "$29", pro_yearly: "$79", featured: "$49", sponsor: "$29", home_week: "$29", home_month: "$89" },
+  inr: { pro_week: "₹99", pro_weekly: "$9", pro_trial: "$1", pro_monthly: "₹399", pro_quarterly: "₹799", pro_pass: "₹799", pro_yearly: "₹1,999", featured: "$49", sponsor: "$29", home_week: "$29", home_month: "$89" },
+  t2: { pro_week: "$2", pro_weekly: "$9", pro_trial: "$1", pro_monthly: "$8", pro_quarterly: "$16", pro_pass: "$29", pro_yearly: "$42", featured: "$49", sponsor: "$29", home_week: "$29", home_month: "$89" },
+  t3: { pro_week: "$1.50", pro_weekly: "$9", pro_trial: "$1", pro_monthly: "$5", pro_quarterly: "$10", pro_pass: "$29", pro_yearly: "$25", featured: "$49", sponsor: "$29", home_week: "$29", home_month: "$89" },
   // The price test. Yearly stays $79 for both groups, so only the monthly price differs; the 3-month plan is left out
   // (hasPlan), because it costs $29, the same as one month here.
-  us29: { pro_week: "$3", pro_trial: "$1", pro_monthly: "$29", pro_quarterly: "$29", pro_pass: "$29", pro_yearly: "$79", featured: "$49", sponsor: "$29", home_week: "$29", home_month: "$89" },
+  us29: { pro_week: "$3", pro_weekly: "$9", pro_trial: "$1", pro_monthly: "$29", pro_quarterly: "$29", pro_pass: "$29", pro_yearly: "$79", featured: "$49", sponsor: "$29", home_week: "$29", home_month: "$89" },
 };
 
 /** Products for businesses (featured jobs, sponsor spots): USD only, straight to Dodo, never a membership. */
@@ -89,7 +92,7 @@ export function tierFor(country: string | null | undefined, cookies?: string | n
 /** The product sold for a plan in a tier: the tier's own, else Tier 1's. */
 function productFor(plan: Plan, tier: Tier): string {
   // The trial renews at the Tier 1 monthly price, so it is never a fallback for a cheaper country.
-  if (plan === "pro_trial") return PRODUCTS.pro_trial[tier];
+  if (plan === "pro_trial" || plan === "pro_weekly") return PRODUCTS[plan][tier];
   if (tier === "us29" && (plan === "pro_monthly" || plan === "pro_quarterly")) return PRODUCTS[plan].us29;
   return PRODUCTS[plan][tier] || PRODUCTS[plan].usd;
 }
@@ -260,7 +263,7 @@ export async function verifyWebhook(
 }
 
 /** Plans a job seeker can buy (the employer products have their own pages). */
-export const MEMBER_PLANS: Plan[] = ["pro_trial", "pro_week", "pro_monthly", "pro_quarterly", "pro_yearly"];
+export const MEMBER_PLANS: Plan[] = ["pro_trial", "pro_week", "pro_weekly", "pro_monthly", "pro_quarterly", "pro_yearly"];
 
 /** Our own link to checkout: app/checkout/[plan]/route.ts counts it, then sends the person to Dodo. */
 export function checkoutPath(plan: Plan, tier: Tier): string | null {
