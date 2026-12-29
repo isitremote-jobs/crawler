@@ -130,7 +130,7 @@ export function render(due: Pick<Due, "id" | "name" | "frequency" | "unsub_token
       ? `${n} new ${noun} ${where.phrase} ${due.frequency === "weekly" ? "this week" : "today"}`
       : `${n} new ${noun}: ${due.name}`).slice(0, 120);
   // Free accounts: their free applies every time; the 7-day pass once, at their own country's price (lib/tiers.ts).
-  // Tier 1 gets the $9 week (or the $1 trial while it is on), always with what it renews at. Without a known country the
+  // Tier 1 gets the $5 week (or the $1 trial while it is on), always with what it renews at. Without a known country the
   // email names no price and links to the plans, which do.
   const tier = tierFor(where?.cc);
   const starter = starterPlan(tier);

@@ -23,8 +23,8 @@ const PRODUCTS: Record<Plan, Record<Tier, string>> = {
   // 24 Dec: the monthly membership with a first week for $1 (a Dodo paid trial: 7 days, then the monthly price until
   // cancelled). Tier 1 only; the other tiers keep their one-time 7-day pass.
   pro_trial: { usd: process.env.NEXT_PUBLIC_DODO_PRO_TRIAL || "", inr: "", t2: "", t3: "", us29: process.env.NEXT_PUBLIC_DODO_PRO_TRIAL_US29 || "" },
-  // 27 Dec: a membership billed $9 every week (as HireWebs sells), for people who expect a job within weeks. Tier 1
-  // only, both price-test groups; never a fallback for cheaper countries, where $9 a week is more than their month.
+  // 27 Dec: a membership billed $5 every week ($9 until 29 Dec), for people who expect a job within weeks. Tier 1
+  // only, both price-test groups; never a fallback for cheaper countries, where $5 a week is more than their month.
   pro_weekly: { usd: process.env.NEXT_PUBLIC_DODO_PRO_WEEKLY || "", inr: "", t2: "", t3: "", us29: process.env.NEXT_PUBLIC_DODO_PRO_WEEKLY || "" },
   pro_monthly: {
     usd: process.env.NEXT_PUBLIC_DODO_PRO_MONTHLY || "",
@@ -61,13 +61,13 @@ const PRODUCTS: Record<Plan, Record<Tier, string>> = {
 // List prices per tier (lib/tiers.ts). Tier 1 keeps the full price. In every tier quarterly is about two months
 // and yearly about five months of that tier's monthly, as in Tier 1. Employer products (featured, sponsor) are USD only.
 export const PRICES: Record<Tier, Record<Plan, string>> = {
-  usd: { pro_week: "$3", pro_weekly: "$9", pro_trial: "$1", pro_monthly: "$15", pro_quarterly: "$29", pro_pass: "$29", pro_yearly: "$79", featured: "$49", sponsor: "$29", home_week: "$29", home_month: "$89" },
-  inr: { pro_week: "₹99", pro_weekly: "$9", pro_trial: "$1", pro_monthly: "₹399", pro_quarterly: "₹799", pro_pass: "₹799", pro_yearly: "₹1,999", featured: "$49", sponsor: "$29", home_week: "$29", home_month: "$89" },
-  t2: { pro_week: "$2", pro_weekly: "$9", pro_trial: "$1", pro_monthly: "$8", pro_quarterly: "$16", pro_pass: "$29", pro_yearly: "$42", featured: "$49", sponsor: "$29", home_week: "$29", home_month: "$89" },
-  t3: { pro_week: "$1.50", pro_weekly: "$9", pro_trial: "$1", pro_monthly: "$5", pro_quarterly: "$10", pro_pass: "$29", pro_yearly: "$25", featured: "$49", sponsor: "$29", home_week: "$29", home_month: "$89" },
+  usd: { pro_week: "$3", pro_weekly: "$5", pro_trial: "$1", pro_monthly: "$15", pro_quarterly: "$29", pro_pass: "$29", pro_yearly: "$79", featured: "$49", sponsor: "$29", home_week: "$29", home_month: "$89" },
+  inr: { pro_week: "₹99", pro_weekly: "$5", pro_trial: "$1", pro_monthly: "₹399", pro_quarterly: "₹799", pro_pass: "₹799", pro_yearly: "₹1,999", featured: "$49", sponsor: "$29", home_week: "$29", home_month: "$89" },
+  t2: { pro_week: "$2", pro_weekly: "$5", pro_trial: "$1", pro_monthly: "$8", pro_quarterly: "$16", pro_pass: "$29", pro_yearly: "$42", featured: "$49", sponsor: "$29", home_week: "$29", home_month: "$89" },
+  t3: { pro_week: "$1.50", pro_weekly: "$5", pro_trial: "$1", pro_monthly: "$5", pro_quarterly: "$10", pro_pass: "$29", pro_yearly: "$25", featured: "$49", sponsor: "$29", home_week: "$29", home_month: "$89" },
   // The price test. Yearly stays $79 for both groups, so only the monthly price differs; the 3-month plan is left out
   // (hasPlan), because it costs $29, the same as one month here.
-  us29: { pro_week: "$3", pro_weekly: "$9", pro_trial: "$1", pro_monthly: "$29", pro_quarterly: "$29", pro_pass: "$29", pro_yearly: "$79", featured: "$49", sponsor: "$29", home_week: "$29", home_month: "$89" },
+  us29: { pro_week: "$3", pro_weekly: "$5", pro_trial: "$1", pro_monthly: "$29", pro_quarterly: "$29", pro_pass: "$29", pro_yearly: "$79", featured: "$49", sponsor: "$29", home_week: "$29", home_month: "$89" },
 };
 
 /** Products for businesses (featured jobs, sponsor spots): USD only, straight to Dodo, never a membership. */
@@ -82,7 +82,7 @@ export const PRICE_TEST = MODE !== "soon" && testRuns({
 });
 
 /** 27 Dec 2026: the $1 trial's on/off switch. Off, nothing on the site or in emails offers it and its checkout link leads to
- *  /pricing; people first see the $9 week instead. To sell it again set NEXT_PUBLIC_DODO_TRIAL=on and deploy. The product
+ *  /pricing; people first see the $5 week instead. To sell it again set NEXT_PUBLIC_DODO_TRIAL=on and deploy. The product
  *  IDs stay either way, so a trial already bought keeps being recognised. */
 export const TRIAL_ON = process.env.NEXT_PUBLIC_DODO_TRIAL === "on";
 
@@ -117,7 +117,7 @@ export function hasPlan(plan: Plan, tier: Tier = "usd"): boolean {
 
 export type StarterPlan = "pro_trial" | "pro_weekly" | "pro_week";
 
-/** The plan shown first in a tier: the $1 trial while it is switched on, else the $9 week (Tier 1), else the one-time
+/** The plan shown first in a tier: the $1 trial while it is switched on, else the $5 week (Tier 1), else the one-time
  *  7-day pass (every other tier), else none. */
 export function starterPlan(tier: Tier): StarterPlan | null {
   return (["pro_trial", "pro_weekly", "pro_week"] as const).find((p) => hasPlan(p, tier)) ?? null;
@@ -132,7 +132,7 @@ export function starterTerms(plan: StarterPlan, tier: Tier): string {
     : `${p.pro_week} for 7 days, paid once, no renewal.`;
 }
 
-/** A starter plan's button text. "Try" only for the trial: the $9 week renews, so it says "a week". */
+/** A starter plan's button text. "Try" only for the trial: the $5 week renews, so it says "a week". */
 export function starterLabel(plan: StarterPlan, tier: Tier): string {
   const price = pricesFor(tier)[plan];
   return plan === "pro_trial" ? `Try 7 days for ${price}` : plan === "pro_weekly" ? `All apply links ${price}/week` : `Get 7 days for ${price}`;
