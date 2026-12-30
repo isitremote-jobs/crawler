@@ -7,6 +7,11 @@ on:
   schedule:
     - cron: "15 4 * * *" # 04:15 UTC daily, after the 01:30 full crawl
   workflow_dispatch:
+    inputs:
+      quota:
+        description: Only read how many emails the Resend plan has used (one email to Resend's test inbox)
+        type: boolean
+        default: false
 
 concurrency:
   group: alerts
@@ -40,13 +45,17 @@ jobs:
           DODO_ENV: ${{ vars.DODO_ENV }}
         run: printf '%s\n' "$DODO_ENV" | grep -E '^NEXT_PUBLIC_DODO_[A-Z_0-9]+=' >> "$GITHUB_ENV" || true
       # Each step reads the database on its own: one failing must not stop the others.
-      - run: node --experimental-strip-types --no-warnings scripts/alerts.mts
+      - run: node --experimental-strip-types --no-warnings scripts/alerts.mts ${{ inputs.quota && '--quota' || '' }}
         continue-on-error: true
       - run: node --experimental-strip-types --no-warnings scripts/closed.mts
+        if: ${{ !inputs.quota }}
         continue-on-error: true
       - run: node --experimental-strip-types --no-warnings scripts/contact.mts
+        if: ${{ !inputs.quota }}
         continue-on-error: true
       - run: node --experimental-strip-types --no-warnings scripts/checkout-nudge.mts
+        if: ${{ !inputs.quota }}
         continue-on-error: true
       - run: node --experimental-strip-types --no-warnings scripts/trial-reminder.mts
+        if: ${{ !inputs.quota }}
         continue-on-error: true

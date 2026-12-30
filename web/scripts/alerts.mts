@@ -30,6 +30,11 @@ const MAX_JOBS = 10;
 // Instant emails in one run. Resend's free plan sends 100 emails a day, shared with the daily alerts; what doesn't fit
 // goes out after the next crawl. Raise it with the Resend plan.
 const INSTANT_CAP = 8;
+// 30 Dec 2026: alerts stop once this many of the day's 100 free emails are used, so sign-in emails always have room (a
+// failed one is a lost sign-up). The count resets at 00:00 UTC; people left out come first the next day.
+const DAY_CAP = 65;
+/** Only the free plan reports a daily count; on a paid plan the header is missing and nothing is held back. */
+export const quotaReached = (used: string | null): boolean => used !== null && used !== "" && Number.parseInt(used, 10) >= DAY_CAP;
 
 // member and pitched come from alert_queue since 20 Dec; an older queue leaves them out, and then nothing is pitched.
 type Due = {
@@ -45,12 +50,14 @@ type Row = {
   first_seen?: string;
 };
 
-/** The alerts one run handles: instant ones (longest waiting first) or all the others. A lapsed member's instant alert
+/** The alerts one run handles: instant ones or all the others, longest waiting first. Among the others members come
+ *  first, then people who never had an email, because the day's emails can run out. A lapsed member's instant alert
  *  comes back with member false and goes with the daily ones. */
-export function pickDue<T extends Pick<Due, "frequency" | "last_sent_at" | "member">>(due: T[], instant: boolean): T[] {
+export function pickDue<T extends Pick<Due, "frequency" | "last_sent_at" | "member" | "pitched">>(due: T[], instant: boolean): T[] {
   const isInstant = (d: T) => d.frequency === "instant" && d.member !== false;
   const list = due.filter((d) => isInstant(d) === instant);
-  return instant ? list.sort((a, b) => Date.parse(a.last_sent_at) - Date.parse(b.last_sent_at)) : list;
+  const rank = (d: T) => (instant ? 0 : d.member ? 0 : d.pitched === false ? 1 : 2);
+  return list.sort((a, b) => rank(a) - rank(b) || Date.parse(a.last_sent_at) - Date.parse(b.last_sent_at));
 }
 
 /** Jobs we found since the last email. By first_seen, not the employer's date: a job posted at 09:30 and found at 13:40
@@ -193,7 +200,7 @@ ${pitchLine
   return { subject, text, html, unsub, pitched: Boolean(pitchLine) };
 }
 
-let quota = ""; // Resend names what is used of the daily and monthly limit on every answer
+let quota = "", usedToday: string | null = null; // Resend names what is used of the daily and monthly limit on every answer
 async function send(to: string, mail: ReturnType<typeof render>) {
   const r = await fetch("https://api.resend.com/emails", {
     method: "POST",
@@ -203,11 +210,20 @@ async function send(to: string, mail: ReturnType<typeof render>) {
       headers: { "List-Unsubscribe": `<${mail.unsub}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" },
     }),
   });
+  usedToday = r.headers.get("x-resend-daily-quota");
   quota = ["daily", "monthly"].map((k) => [k, r.headers.get(`x-resend-${k}-quota`)]).filter(([, v]) => v).map(([k, v]) => `${k} ${v}`).join(", ");
   if (!r.ok) throw new Error(`resend ${r.status} ${(await r.text()).slice(0, 200)}`);
 }
 
+/** --quota: one email to Resend's own test inbox, to read how much of the plan is used. */
+async function quotaCheck() {
+  const mail = { subject: "Quota check", text: "Quota check", html: "<p>Quota check</p>", unsub: SITE, pitched: false };
+  await send("delivered@resend.dev", mail).catch((e) => console.error((e as Error).message));
+  console.log(`emails used on the Resend plan: ${quota || "not reported"}`);
+}
+
 async function main() {
+  if (process.argv.includes("--quota")) return quotaCheck();
   if (!URL_ || !KEY || !SECRET || !INGEST || !INGEST_SECRET)
     throw new Error("Need NEXT_PUBLIC_SUPABASE_URL, NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY, ALERTS_SECRET, INGEST_URL and INGEST_SECRET.");
   const instant = process.argv.includes("--instant");
@@ -216,6 +232,10 @@ async function main() {
   for (const d of due) {
     if (instant && sent >= INSTANT_CAP) {
       console.log(`::warning::instant alerts reached the limit of ${INSTANT_CAP} emails a run; the rest wait for the next check`);
+      break;
+    }
+    if (quotaReached(usedToday)) {
+      console.log(`::warning::${usedToday} emails used today: alerts stop here so sign-in emails have room; the rest go first tomorrow`);
       break;
     }
     const f = cleanFilters(d.params ?? {});
@@ -247,6 +267,7 @@ async function main() {
     } catch (e) {
       failed++;
       console.error(`#${d.id}: ${(e as Error).message.replace(/[^\s@"'<>]+@[^\s@"'<>]+/g, "<email>")}`); // logs are public (crawler repo)
+      if (/quota_exceeded/.test((e as Error).message)) break; // every later one would fail too
     }
   }
   console.log(`${instant ? "instant " : ""}alerts: ${due.length} due, ${sent} ${DRY ? "would send" : "sent"}, ${empty} with nothing new, ${failed} failed${!RESEND ? " (no RESEND_API_KEY: dry run)" : ""}`);
