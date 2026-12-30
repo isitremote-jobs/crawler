@@ -1,13 +1,12 @@
 # One email to each person in Hacker News' monthly "Who wants to be hired?" thread: 3 open jobs for their skills
-# and country, the free daily alert, the founding price (web/scripts/hn-seekers.mts). Runs every day and sends a
+# and country, the free daily alert, the founding price (web/scripts/hn-seekers.mts). Started by hand only since
+# 30 Dec, Tier 1 countries only (the free email plan allows 100 a day in all). Each run sends a
 # small batch from hello@isitremote.com until the newest thread is done; a new month's thread is picked up by itself.
 # Nobody is written to twice: docs/marketing/outreach/hn-sent.json (HN comment ids and SHA-256 hashes, no addresses)
 # is committed after every run. Moved here from the private repo on 24 Dec (free Actions minutes).
 # The log shows counts only; never run it with show > 0 here, because public run logs are readable by anyone.
 name: hn-seekers
 on:
-  schedule:
-    - cron: "10 13 * * *" # 13:10 UTC: morning in the Americas, afternoon in Europe, evening in India
   workflow_dispatch:
     inputs:
       dry_run:
@@ -16,13 +15,13 @@ on:
         default: true
       limit:
         description: Most emails in this run
-        default: "40" # Resend free plan: 100 emails a day shared with alerts and sign-in emails
+        default: "15" # Resend free plan: 100 emails a day shared with alerts and sign-in emails
       thread:
         description: HN thread id (empty = the newest)
         default: ""
       countries:
-        description: Empty = everyone outside the US. "US" adds people in the US
-        default: ""
+        description: '"US" = Tier 1 with the US (needs HN_POSTAL_ADDRESS to send); empty = Tier 1 without the US'
+        default: "US"
 concurrency:
   group: hn-seekers
   cancel-in-progress: false
@@ -46,7 +45,7 @@ jobs:
           printf '%s\n' "$DODO_ENV" | grep -E '^NEXT_PUBLIC_DODO_[A-Z_0-9]+=' > web/.env.production || true
           [ -n "$FOUNDING_CODE" ] && printf 'NEXT_PUBLIC_FOUNDING_CODE=%s\n' "$FOUNDING_CODE" >> web/.env.production || true
       - working-directory: web
-        run: node --experimental-strip-types --no-warnings scripts/hn-seekers.mts --limit "${LIMIT:-40}" --show 0 ${THREAD:+--thread "$THREAD"} $DRY
+        run: node --experimental-strip-types --no-warnings scripts/hn-seekers.mts --limit "${LIMIT:-15}" --show 0 ${THREAD:+--thread "$THREAD"} $DRY
         env:
           LIMIT: ${{ inputs.limit }}
           THREAD: ${{ inputs.thread }}

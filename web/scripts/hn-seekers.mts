@@ -11,6 +11,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { ACCOUNT_KEYS } from "../lib/keys.ts"; // applying needs a free account since 24 Dec
 import { countryName, eligibility } from "../lib/facts.ts";
 import { jobPath, salaryText } from "../lib/format.ts";
+import { tierOf } from "../lib/tiers.ts";
 
 // The site's public build settings (the founding code lives there), for runs outside the Next.js build.
 for (const line of readFileSync(new URL("../.env.production", import.meta.url), "utf8").split("\n")) {
@@ -498,7 +499,7 @@ async function main() {
   const arg = (n: string) => ((i) => (i > 0 ? process.argv[i + 1] : undefined))(process.argv.indexOf(`--${n}`));
   const RESEND = process.env.RESEND_API_KEY || "";
   const DRY = process.argv.includes("--dry-run") || !RESEND;
-  const limit = Number(arg("limit") ?? 60);
+  const limit = Number(arg("limit") ?? 15);
   const show = Number(arg("show") ?? 0);
   const thread = Number(arg("thread") || 0) || (await latestThread());
   const want = (process.env.HN_CC || "").toUpperCase(); // "" = everyone outside the US; "ALL"; or extra codes
@@ -531,10 +532,11 @@ async function main() {
     if (sent >= limit) break;
     if (doneIds.has(String(s.id))) { bump("already emailed"); continue; }
     if (!s.cc) { bump("no country in post"); continue; }
+    if (tierOf(s.cc) !== "usd") { bump("not a Tier 1 country"); continue; } // the owner's call, 30 Dec: Tier 1 only
     if (CONSENT_FIRST.has(s.cc)) { bump("law wants consent first (Europe, UK, Canada...)"); continue; }
     if (s.noContact) { bump("post limits who may contact them"); continue; }
     if (want !== "ALL" && s.cc === "US" && !want.split(",").includes("US")) { bump("in the US (not in this run)"); continue; }
-    if (s.cc === "US" && !POSTAL) { bump("in the US (paused: no postal address yet)"); continue; }
+    if (s.cc === "US" && !POSTAL && !DRY) { bump("in the US (paused: no postal address yet)"); continue; }
     if (!s.skills.length) { bump("no skills we search"); continue; }
     if (!s.email && /profile/i.test(s.emailHint)) {
       // "Email: in profile": the address they point to, on their public HN profile.
@@ -548,7 +550,7 @@ async function main() {
     if (!m) { bump("fewer than 3 good matches"); continue; }
     const mail = compose(s, m.jobs, m.label);
     if (DRY) {
-      bump("would send");
+      bump(`would send: ${s.cc}`);
       sent++;
       if (shown++ < show) console.log(`\n===== ${s.author} (${mask(s.email)}) · ${s.cc} · ${s.level} · remote ${s.remote} · listed: ${s.techLine.slice(0, 110)}\nSubject: ${mail.subject}\n${shown > 2 ? m.jobs.map((j) => `  - ${j.title}, ${j.company} [${j.workplace === 3 ? "remote" : j.location}]`).join("\n") : mail.text}`);
       continue;
