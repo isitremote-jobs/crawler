@@ -635,11 +635,6 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
                 await ing.rpc("refresh_facets", {})
         except Exception as exc:  # noqa: BLE001
             summary["finalize_error"] = str(exc)[:200]
-        try:
-            if not args.hot:  # counts for the /jobs/in/<country>/<role or job title> pages; reads every open job
-                await ing.rpc("refresh_local", {})
-        except Exception as exc:  # noqa: BLE001
-            summary["local_error"] = str(exc)[:200]
     await http.close()
     await ing.close()
     return summary

@@ -7,6 +7,7 @@
 // ("writer" would match "underwriter"). Slugs must not clash with a role slug in lib/facts.ts.
 // Its only import is lib/cities.ts (no imports of its own): the ingest Worker bundles both as they are.
 import { matchCities } from "./cities.ts";
+import { matchRegions } from "./places.ts";
 
 /**
  * `filter` marks a list that is not about the title text: jobs whose posting says it sponsors visas, internships,
@@ -198,7 +199,7 @@ export function tallyLocal(rows: Iterable<LocalRow>, into: LocalCounts = {}): Lo
     const slugs = [...matchTitles(String(r.title ?? "")), ...FILTER_TITLES.filter((t) => FILTERS[t.filter!](r))].map((t) => t.slug);
     if (r.role) slugs.push(r.role);
     for (const s of slugs) into[`${s}:${cc}`] = (into[`${s}:${cc}`] ?? 0) + 1;
-    for (const city of matchCities(cc, r.location)) {
+    for (const city of [...matchCities(cc, r.location), ...matchRegions(cc, r.location)]) {
       into[`@${city.slug}:${cc}`] = (into[`@${city.slug}:${cc}`] ?? 0) + 1;
       for (const s of slugs) into[`${s}:${cc}:${city.slug}`] = (into[`${s}:${cc}:${city.slug}`] ?? 0) + 1;
     }

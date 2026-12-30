@@ -1,6 +1,6 @@
 // Places people type in the search box beyond the city pages of lib/cities.ts: US states, Canadian provinces and more
 // cities (27 Dec 2026: people typed "montana" and "Winnipeg", which searched job titles and found nothing useful).
-// They work like a city filter (?country=US&city=montana) but have no pages of their own. The ingest Worker packs a set
+// They work like a city filter (?country=US&city=montana); only the states and provinces have pages of their own. The ingest Worker packs a set
 // for each into the job index, so a new place works only after that Worker is deployed and has rebuilt the index.
 //
 // Phrases are tested on the location text with a comma added at its end, so " mt," finds "Billings, MT", "Billings MT"
@@ -53,6 +53,18 @@ const MORE = [
 /** Every place with a set in the job index: the cities with pages first, then the ones only search knows. */
 export const PLACES: City[] = [...CITIES, ...STATES, ...PROVINCES, ...MORE];
 const EXTRA = new Map([...STATES, ...PROVINCES, ...MORE].map((x) => [`${x.country}/${x.slug}`, x]));
+
+// States and provinces have pages too since 30 Dec 2026 (/jobs/in/united-states/texas/customer-support).
+const REGIONS: City[] = [...STATES, ...PROVINCES];
+export const regionsOf = (country?: string | null): City[] => REGIONS.filter((x) => x.country === String(country ?? "").toUpperCase());
+/** The city, state or province a page address names; the other search places have no page. */
+export const pagePlaceOf = (country: string | null | undefined, s?: string | null): City | null => cityOf(country, s) ?? regionsOf(country).find((x) => x.slug === s) ?? null;
+/** The states or provinces of `country` this location text names (same test as the list filter). */
+export function matchRegions(country: string | null | undefined, location: string | null | undefined): City[] {
+  if ((country !== "US" && country !== "CA") || !location) return [];
+  const s = `${location.replace(/[A-Z]/g, (m) => m.toLowerCase())},`;
+  return (country === "US" ? STATES : PROVINCES).filter((x) => x.match.some((m) => s.includes(m)) && !(x.not ?? []).some((m) => s.includes(m)));
+}
 
 /** The place a ?country=&city= filter names. */
 export const placeOf = (country: string | null | undefined, s?: string | null): City | null =>
