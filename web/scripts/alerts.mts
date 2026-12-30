@@ -193,6 +193,7 @@ ${pitchLine
   return { subject, text, html, unsub, pitched: Boolean(pitchLine) };
 }
 
+let quota = ""; // Resend names what is used of the daily and monthly limit on every answer
 async function send(to: string, mail: ReturnType<typeof render>) {
   const r = await fetch("https://api.resend.com/emails", {
     method: "POST",
@@ -202,6 +203,7 @@ async function send(to: string, mail: ReturnType<typeof render>) {
       headers: { "List-Unsubscribe": `<${mail.unsub}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" },
     }),
   });
+  quota = ["daily", "monthly"].map((k) => [k, r.headers.get(`x-resend-${k}-quota`)]).filter(([, v]) => v).map(([k, v]) => `${k} ${v}`).join(", ");
   if (!r.ok) throw new Error(`resend ${r.status} ${(await r.text()).slice(0, 200)}`);
 }
 
@@ -248,6 +250,7 @@ async function main() {
     }
   }
   console.log(`${instant ? "instant " : ""}alerts: ${due.length} due, ${sent} ${DRY ? "would send" : "sent"}, ${empty} with nothing new, ${failed} failed${!RESEND ? " (no RESEND_API_KEY: dry run)" : ""}`);
+  if (quota) console.log(`emails used on the Resend plan: ${quota}`);
   if (failed && failed === due.length) process.exit(1);
 }
 

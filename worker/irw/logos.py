@@ -177,6 +177,9 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
                         logo, how = await asyncio.wait_for(site_logo(client, wiki, row["slug"], row["name"], row.get("url")), 60)
                     except TimeoutError:
                         checked, how = False, ""
+                    except Exception as e:  # noqa: BLE001 one company's odd site must not stop the whole run (30 Dec)
+                        print(f"  {row['slug']}: {type(e).__name__}")
+                        checked, how = False, ""
                 src = "site" if logo else src
                 if logo and args.show:
                     print(f"  {how}")

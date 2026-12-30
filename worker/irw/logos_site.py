@@ -111,7 +111,7 @@ async def icon(client: httpx.AsyncClient, domain: str, page: str = "") -> str | 
             sharp = image_size(r.content) >= 96 or b"<svg" in r.content[:1000] and "svg" in r.headers.get("content-type", "")
             if r.status_code == 200 and sharp and re.fullmatch(r"https://[^\s\"'<>]{8,600}", str(r.url)):
                 return str(r.url)
-        except (httpx.HTTPError, httpx.InvalidURL):
+        except (httpx.HTTPError, httpx.InvalidURL, ValueError):  # ValueError: a link that is no web address ("data:", "://")
             pass
     return fav if best >= 32 else None
 

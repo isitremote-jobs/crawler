@@ -1,6 +1,9 @@
+import asyncio
 import re
 
-from irw.logos_site import KNOWN, from_posting, guess, image_size, root, title_says
+import httpx
+
+from irw.logos_site import KNOWN, from_posting, guess, icon, image_size, root, title_says
 
 
 def test_root_domain():
@@ -38,3 +41,11 @@ def test_image_size_reads_jpeg():
     jpeg = b"\xff\xd8\xff\xe0\x00\x04ab\xff\xc0\x00\x11\x08\x00\x40\x00\x80\x03" + b"\0" * 12
     assert image_size(jpeg) == 64
     assert image_size(b"<html>") == 0
+
+
+def test_a_broken_icon_link_does_not_stop_the_run():
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(lambda r: httpx.Response(404)), cookies={"a": "1"}) as c:
+            return await icon(c, "example.com", '<link rel="apple-touch-icon" href="data:image/png;base64,AAAA"><link rel="apple-touch-icon" href="foo:bar">')
+
+    assert asyncio.run(run()) is None
