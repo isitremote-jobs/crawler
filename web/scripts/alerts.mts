@@ -10,6 +10,7 @@ import { cleanFilters, type Filters } from "../lib/filters.ts";
 import { countryShort, eligibilityText } from "../lib/facts.ts";
 import { jobPath, salaryText } from "../lib/format.ts";
 import { searchArgs } from "../lib/searchArgs.ts";
+import { tierOf } from "../lib/tiers.ts";
 import { ACCOUNT_KEYS as FREE_PER_DAY } from "../lib/keys.ts"; // alert emails go to free accounts (23 Dec: 2 a day)
 
 // The site's public build settings (Dodo product IDs and the founding code), so prices and checkout links in the
@@ -51,12 +52,14 @@ type Row = {
 };
 
 /** The alerts one run handles: instant ones or all the others, longest waiting first. Among the others members come
- *  first, then people who never had an email, because the day's emails can run out. A lapsed member's instant alert
+ *  first, then Tier 1 countries (the owner's call, 30 Dec), because the day's emails can run out: everyone else shares
+ *  what is left, one email a day at most. A lapsed member's instant alert
  *  comes back with member false and goes with the daily ones. */
-export function pickDue<T extends Pick<Due, "frequency" | "last_sent_at" | "member" | "pitched">>(due: T[], instant: boolean): T[] {
+export function pickDue<T extends Pick<Due, "frequency" | "last_sent_at" | "member"> & { params?: Due["params"] }>(due: T[], instant: boolean): T[] {
   const isInstant = (d: T) => d.frequency === "instant" && d.member !== false;
   const list = due.filter((d) => isInstant(d) === instant);
-  const rank = (d: T) => (instant ? 0 : d.member ? 0 : d.pitched === false ? 1 : 2);
+  const place = (d: T) => d.params?.near || d.params?.from || d.params?.country;
+  const rank = (d: T) => (instant || d.member ? 0 : place(d) && tierOf(place(d)) === "usd" ? 1 : 2);
   return list.sort((a, b) => rank(a) - rank(b) || Date.parse(a.last_sent_at) - Date.parse(b.last_sent_at));
 }
 
