@@ -272,6 +272,11 @@ export function checkoutPath(plan: Plan, tier: Tier): string | null {
   return MODE === "soon" || !hasPlan(plan, tier) ? null : `/checkout/${plan}?tier=${tier}`;
 }
 
+/** A plan that renews by itself: buying another one would charge the same person twice. Passes and cancelled plans may buy. */
+export function blocksCheckout(status: string | null | undefined): boolean {
+  return status === "active";
+}
+
 /** The tax line under a buy button (25 Dec 2026): Dodo adds tax at checkout, so show it before. India's GST is a flat 18%,
  *  so its total is exact; elsewhere sales tax or VAT depends on the buyer's state or country. */
 export function taxNote(plan: Plan, tier: Tier): string {

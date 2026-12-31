@@ -23,10 +23,17 @@ function compact(n: number): string {
 }
 
 type Pay = { salary_min?: number | null; salary_max?: number | null; salary_cur?: string | null; salary_period?: string | null };
-/** False for no pay and for placeholders like "₹1 a year": some companies fill the field with 1 (27 Dec 2026). */
+// 31 Dec 2026: the first job US visitors saw paid "$28–35 a month": the company's own listing had the wrong unit. In these
+// currencies pay outside these limits is a mistake, so it is hidden rather than guessed at.
+const STRONG = new Set(["USD", "EUR", "GBP", "CAD", "AUD", "CHF", "SGD", "NZD"]);
+const FLOOR: Record<string, number> = { m: 100, w: 50, d: 8, h: 1 };
+
+/** False for no pay, for a wrong unit, and for placeholders like "₹1 a year": some companies fill the field with 1 (27 Dec 2026). */
 export function realPay(j: Pay): boolean {
   const top = Math.max(j.salary_min ?? 0, j.salary_max ?? 0);
-  return top > 1 && ((j.salary_period || "y") !== "y" || top >= 1000);
+  const unit = j.salary_period || "y";
+  if (STRONG.has((j.salary_cur || "USD").trim()) && (top < (FLOOR[unit] ?? 0) || (unit === "h" && (j.salary_min || top) > 1000))) return false;
+  return top > 1 && (unit !== "y" || top >= 1000);
 }
 
 export function salaryText(j: Pay): string {
