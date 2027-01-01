@@ -4,6 +4,7 @@
 // Env: same as scripts/alerts.mts (ALERTS_SECRET, INGEST_URL, INGEST_SECRET, RESEND_API_KEY; without the key it is a dry run).
 // Since 18 Dec 2026: closed_watch (Supabase) lists tracked job ids, closed_jobs (D1, ingest/worker.js) says which
 // closed in the last 3 days, closed_queue (Supabase) groups them by person.
+import { mailButton, mailJobs, mailLink, mailShell, mailText } from "../lib/mail.ts";
 import { readFileSync } from "node:fs";
 import { jobPath } from "../lib/format.ts";
 import { roleLabel } from "../lib/facts.ts";
@@ -55,7 +56,6 @@ async function ingest<T>(fn: string, args: Record<string, unknown>): Promise<T> 
   return (body ? JSON.parse(body) : null) as T;
 }
 
-const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 const STATUS: Record<string, string> = { saved: "you saved", applied: "you applied to", interviewing: "you're interviewing for" };
 
 export function renderClosed(due: Pick<Due, "user_id" | "token" | "jobs">) {
@@ -77,21 +77,14 @@ export function renderClosed(due: Pick<Due, "user_id" | "token" | "jobs">) {
     `Your tracker: ${SITE}/tracker`,
     `Stop these emails: ${unsub}`,
   ].join("\n");
-  const html = `<!doctype html><html><body style="margin:0;background:#f6f1ea;font-family:-apple-system,Segoe UI,sans-serif;color:#1d1a16">
-<div style="max-width:560px;margin:0 auto;padding:28px 20px">
-<div style="font-size:13px;letter-spacing:.12em;text-transform:uppercase;color:#E8502A">Closed on you</div>
-<h1 style="font-family:Georgia,serif;font-weight:500;font-size:24px;margin:6px 0 18px">${jobs.length === 1 ? "A job you're tracking just closed" : `${jobs.length} jobs you're tracking just closed`}</h1>
-${items
-  .map(
-    (i) => `<div style="background:#fffdf9;border:1px solid #e6ddd0;border-radius:12px;padding:14px 16px;margin:0 0 10px">
-<a href="${esc(i.url)}" style="color:#1d1a16;font-weight:600;text-decoration:none;font-size:16px">${esc(i.title)}</a>
-<div style="color:#6b6359;font-size:14px;margin-top:4px">${esc(i.sub)}</div></div>`,
-  )
-  .join("\n")}
-${similar.length ? `<p style="margin:18px 0 6px">Similar jobs that are still open:</p>${similar.map((s) => `<a href="${esc(s.url)}" style="color:#E8502A;display:block;margin:4px 0">${esc(s.label)}</a>`).join("")}` : ""}
-<p style="color:#8a8177;font-size:12px;margin-top:24px">You get this because these jobs are in your IsItRemote tracker.
-<a href="${SITE}/tracker" style="color:#8a8177">Your tracker</a> · <a href="${esc(unsub)}" style="color:#8a8177">Stop these emails</a></p>
-</div></body></html>`;
+  const html = mailShell({
+    preview: similar.length ? "Similar jobs are still open." : "Your tracker is up to date.",
+    title: jobs.length === 1 ? "A job you're tracking just closed" : `${jobs.length} jobs you're tracking just closed`,
+    body: `${mailJobs(jobs.map((j, i) => ({ url: items[i].url, title: j.title, company: j.company, sub: items[i].sub })))}${
+      similar.length ? `<div style="border-top:1px solid #e9e9ec;padding-top:20px">${mailText("Similar jobs that are still open")}${similar.map((s, i) => `<p style="margin:0 0 10px">${i ? mailLink(s.url, s.label, "#111113") : mailButton(s.url, s.label)}</p>`).join("")}</div>` : ""
+    }`,
+    foot: `You get this because these jobs are in your IsItRemote tracker. ${mailLink(`${SITE}/tracker`, "Your tracker")} · ${mailLink(unsub, "Stop these emails")}`,
+  });
   return { subject, text, html, unsub };
 }
 

@@ -5,10 +5,11 @@
 // Env: NEXT_PUBLIC_SUPABASE_URL, NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY (from .env.production), ALERTS_SECRET,
 // RESEND_API_KEY (without it the run is a dry run), ALERTS_FROM (default "IsItRemote alerts <alerts@isitremote.com>"),
 // INGEST_URL + INGEST_SECRET (job search runs on Cloudflare D1 through ingest/worker.js since 18 Dec 2026).
+import { esc, mailButton, mailJobs, mailLink, mailMore, mailShell, mailText } from "../lib/mail.ts";
 import { readFileSync } from "node:fs";
 import { cleanFilters, type Filters } from "../lib/filters.ts";
 import { countryShort, eligibility, eligibilityText } from "../lib/facts.ts";
-import { jobPath, realPay, salaryText } from "../lib/format.ts";
+import { jobPath, realPay, salaryText, timeAgo } from "../lib/format.ts";
 import { searchArgs } from "../lib/searchArgs.ts";
 import { tierOf } from "../lib/tiers.ts";
 import { ACCOUNT_KEYS as FREE_PER_DAY } from "../lib/keys.ts"; // alert emails go to free accounts (23 Dec: 2 a day)
@@ -27,7 +28,7 @@ const { checkoutUrl, PRICE_TEST, pricesFor, starterLabel, starterPlan, starterTe
 
 const SITE = "https://isitremote.com";
 const TODAY_URL = `${SITE}/today?utm_source=alert&utm_medium=email`;
-const MAX_JOBS = 10;
+const MAX_JOBS = 6; // the rest wait on the site, behind the logos of the companies hiring (1 Jan 2027: was 10)
 // Instant emails in one run. Resend's free plan sends 100 emails a day, shared with the daily alerts; what doesn't fit
 // goes out after the next crawl. Raise it with the Resend plan.
 const INSTANT_CAP = 8;
@@ -52,6 +53,8 @@ type Row = {
   salary_min: number | null; salary_max: number | null; salary_cur: string | null; salary_period: string | null;
   /** When the crawler first saw it; an ingest Worker from before 26 Dec leaves it out. */
   first_seen?: string;
+  /** The company's logo; an ingest Worker from before 1 Jan 2027 leaves it out. */
+  logo_url?: string | null;
 };
 
 /** The alerts one run handles: instant ones or all the others, longest waiting first. Among the others members come
@@ -84,9 +87,26 @@ export function bestFirst<T extends Row & { country?: string | null; level?: num
   return rows.map((r, i) => ({ r, i, n: score(r) })).sort((a, b) => b.n - a.n || a.i - b.i).map((x) => x.r);
 }
 
+/** One job per company first, then the repeats, each part in its own order: a chain hiring in 40 towns filled the email. */
+export function spread<T extends { company: string }>(rows: T[]): T[] {
+  const seen = new Set<string>();
+  const firsts = rows.filter((r) => !seen.has(r.company) && seen.add(r.company));
+  const taken = new Set(firsts);
+  return [...firsts, ...rows.filter((r) => !taken.has(r))];
+}
+
+/** "Customer Service Rep (06658) - 14520 Memorial Dr. Ste J": the store number and street say nothing in an email. */
+export function shortTitle(title: string): string {
+  const cut = title.replace(/\s*(?:Store\s*)?[(#-]*\s*\d{4,}\)?.*$/i, "").trim();
+  return cut.length >= 8 ? cut : title;
+}
+
 /** "12 new Customer support jobs", not "12 new jobs for Customer support jobs". */
-const named = (n: string, name: string) =>
-  /\bjobs?\b/i.test(name) ? `${n} new ${n === "1" ? name.replace(/\bjobs\b/i, "job") : name}` : `${n} new ${n === "1" ? "job" : "jobs"} for ${name}`;
+const PLAIN = /^(?:Remote|Hybrid|On-site|Entry|Part|Full|Senior|Junior|Customer|Support|Software|Data|Sales|Marketing|Design|Product|Healthcare|Finance|Operations|Writing|Education|Retail|Hospitality|Warehouse)\b/;
+const named = (n: string, label: string) => {
+  const name = PLAIN.test(label) ? label[0].toLowerCase() + label.slice(1) : label;
+  return /\bjobs?\b/i.test(name) ? `${n} new ${n === "1" ? name.replace(/\bjobs\b/i, "job") : name}` : `${n} new ${n === "1" ? "job" : "jobs"} for ${name}`;
+};
 
 function env(name: string): string {
   if (process.env[name]) return process.env[name]!;
@@ -129,7 +149,6 @@ async function ingest<T>(fn: string, args: Record<string, unknown>): Promise<T> 
   return (await r.json()) as T;
 }
 
-const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 
 /** The country an alert is about, and how its jobs relate to it: "open to" (remote, from=), "for people in" (near=),
  *  "in" (located there, country=). Null for an alert with no country. */
@@ -140,13 +159,25 @@ function place(f: Filters): { cc: string; phrase: string } | null {
   return null;
 }
 
+const foundAgo = (seen?: string) => (seen && Date.now() - Date.parse(seen) < 48 * 3600_000 ? `Found ${timeAgo(seen)}` : "");
+
+/** "44+ more, from Acme, Globex and 9 other companies". */
+function moreLine(n: string, shown: number, rest: Row[]): string {
+  const names = [...new Set([...rest].sort((a, b) => Number(Boolean(b.logo_url)) - Number(Boolean(a.logo_url))).map((r) => r.company))];
+  const left = Number.parseInt(n, 10) - shown;
+  const head = left > 0 ? `${left}${n.endsWith("+") ? "+" : ""} more` : "More";
+  if (!names.length) return `${head} on the site.`;
+  const others = names.length - 2;
+  return `${head}, from ${names.length === 1 ? names[0] : others > 0 ? `${names[0]}, ${names[1]} and ${others} other ${others === 1 ? "company" : "companies"}` : `${names[0]} and ${names[1]}`}.`;
+}
+
 /** `count`: how many new jobs there are in all ("37", "50+"); the email lists the first MAX_JOBS. */
-export function render(due: Pick<Due, "id" | "name" | "frequency" | "unsub_token">, f: Filters, jobs: Row[], more: boolean, free: Free | null = null, count?: string) {
+export function render(due: Pick<Due, "id" | "name" | "frequency" | "unsub_token">, f: Filters, jobs: Row[], more: boolean, free: Free | null = null, count?: string, rest: Row[] = []) {
   const unsub = `${SITE}/api/alerts/unsubscribe?id=${due.id}&t=${due.unsub_token}`;
   const line = (j: Row) => {
     const where = j.workplace === 3 && f.from ? eligibilityText(j, f.from) : j.location;
     const pay = salaryText(j);
-    return { url: `${SITE}${jobPath(j)}`, title: j.title, sub: [j.company, where, pay].filter(Boolean).join(" · ") };
+    return { url: `${SITE}${jobPath(j)}`, title: j.title, sub: [j.company, where, pay].filter(Boolean).join(" · "), where, pay };
   };
   const items = jobs.map(line);
   const instant = due.frequency === "instant";
@@ -196,30 +227,24 @@ export function render(due: Pick<Due, "id" | "name" | "frequency" | "unsub_token
     `Manage alerts: ${SITE}/account`,
     `Stop this alert: ${unsub}`,
   ].join("\n");
-  const html = `<!doctype html><html><body style="margin:0;background:#f6f1ea;font-family:-apple-system,Segoe UI,sans-serif;color:#1d1a16">
-<div style="max-width:560px;margin:0 auto;padding:28px 20px">
-<div style="font-size:13px;letter-spacing:.12em;text-transform:uppercase;color:#E8502A">IsItRemote alert</div>
-<h1 style="font-family:Georgia,serif;font-weight:500;font-size:24px;margin:6px 0 8px">${esc(due.name)}</h1>
-<p style="color:#6b6359;font-size:15px;margin:0 0 18px">${esc(intro)}</p>
-${items
-  .map(
-    (i) => `<div style="background:#fffdf9;border:1px solid #e6ddd0;border-radius:12px;padding:14px 16px;margin:0 0 10px">
-<a href="${esc(i.url)}" style="color:#1d1a16;font-weight:600;text-decoration:none;font-size:16px">${esc(i.title)}</a>
-<div style="color:#6b6359;font-size:14px;margin-top:4px">${esc(i.sub)}</div></div>`,
-  )
-  .join("\n")}
-${more ? `<p><a href="${SITE}/?${esc(new URLSearchParams(f as Record<string, string>).toString())}" style="color:#E8502A">See all new matches</a></p>` : ""}
-${daily ? `<p style="margin:14px 0 0"><a href="${TODAY_URL}" style="color:#E8502A;font-weight:600;text-decoration:none">\u2600\ufe0f Your best new jobs today, with a fit score \u2192</a></p>` : ""}
-${freeLine && !pitchLine ? `<p style="color:#6b6359;font-size:14px;margin:16px 0 0">${esc(freeLine)}</p>` : ""}
+  // Counted over every new job found, not only the ones listed.
+  const every = [...jobs, ...rest];
+  const remote = f.wp === "remote" || f.from ? 0 : every.filter((j) => j.workplace === 3).length;
+  const pays = every.filter((j) => salaryText(j)).length;
+  const facts = [remote ? `${remote} remote` : "", pays ? `${pays} with pay shown` : ""].filter(Boolean).join(" and ");
+  const html = mailShell({
+    preview: items.slice(0, 3).map((i) => shortTitle(i.title)).join(", "),
+    title: subject.replace(/\. Apply early$/, ""),
+    body: `<p style="font-size:15px;line-height:1.5;color:#66666e;margin:0">${esc(facts && every.length > 1 ? `Including ${facts}. New since your last email.` : "New since your last email.")}</p>
+${mailJobs(items.map((i, k) => ({ url: i.url, title: shortTitle(i.title), company: jobs[k].company, logo: jobs[k].logo_url, sub: [jobs[k].company, i.where, i.pay ? "" : foundAgo(jobs[k].first_seen)].filter(Boolean).join(" · "), pay: i.pay, tag: i.pay ? foundAgo(jobs[k].first_seen) : "" })))}
+${more ? mailMore(rest.map((x) => ({ company: x.company, logo: x.logo_url })), moreLine(n, jobs.length, rest), `${SITE}/?${new URLSearchParams(f as Record<string, string>)}`, `See all ${n} jobs`) : ""}
+${daily ? `<p style="margin:20px 0 0;font-size:15px">${mailLink(TODAY_URL, "Your best new jobs today, with a fit score", "#111113")}</p>` : ""}
+${freeLine && !pitchLine ? `<p style="color:#66666e;font-size:14px;margin:20px 0 0">${esc(freeLine)}</p>` : ""}
 ${pitchLine
-  ? `<div style="background:#fff4ee;border:1px solid #f2c7b5;border-radius:12px;padding:16px;margin:18px 0 0">
-<p style="margin:0 0 6px;font-size:15px">${esc(freeLine)}</p>
-<p style="margin:0 0 12px;font-size:15px;color:#4a443d">${esc(pitchLine)}</p>
-<a href="${esc(pitchUrl)}" style="display:inline-block;background:#E8502A;color:#fff;text-decoration:none;font-weight:600;padding:10px 16px;border-radius:999px;font-size:15px">${noPrice ? "See the plans" : esc(starter ? starterLabel(starter, tier) : "See the plans")}</a></div>`
-  : ""}
-<p style="color:#8a8177;font-size:12px;margin-top:24px">You get this ${instant ? "as new jobs appear" : due.frequency} because you saved this search on IsItRemote.
-<a href="${SITE}/account" style="color:#8a8177">Manage alerts</a> · <a href="${esc(unsub)}" style="color:#8a8177">Stop this alert</a></p>
-</div></body></html>`;
+  ? `<div style="background:#f6f6f8;border-radius:12px;padding:20px;margin:26px 0 0">${mailText(freeLine)}${mailText(pitchLine, true)}${mailButton(pitchUrl, noPrice ? "See the plans" : starter ? starterLabel(starter, tier) : "See the plans", true)}</div>`
+  : ""}`,
+    foot: `You get this ${instant ? "as new jobs appear" : due.frequency} because you saved this search on IsItRemote. ${mailLink(`${SITE}/account`, "Manage alerts")} · ${mailLink(unsub, "Stop this alert")}`,
+  });
   return { subject, text, html, unsub, pitched: Boolean(pitchLine) };
 }
 
@@ -278,7 +303,8 @@ async function main() {
       // Free accounts (member === false) see their free applies; the pass is pitched in the first email only.
       const free = d.member === false ? { pitch: d.pitched === false, email: d.email, userId: d.user_id } : null;
       const capped = res.has_more && fresh.length === res.rows.length; // the search stopped at 50: there are more
-      const mail = render(d, f, bestFirst(fresh, f).slice(0, MAX_JOBS), fresh.length > MAX_JOBS || res.has_more, free, `${fresh.length}${capped ? "+" : ""}`);
+      const best = spread(bestFirst(fresh, f));
+      const mail = render(d, f, best.slice(0, MAX_JOBS), fresh.length > MAX_JOBS || res.has_more, free, `${fresh.length}${capped ? "+" : ""}`, best.slice(MAX_JOBS));
       if (DRY) console.log(`[dry] #${d.id} ${fresh.length} jobs${mail.pitched ? " + 7-day pass" : ""} → ${mail.subject}`);
       else {
         await send(d.email, mail);

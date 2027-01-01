@@ -94,7 +94,7 @@ export const isKnownCountry = (code?: string | null) => COUNTRIES.some((c) => c.
 
 export function flag(code?: string | null): string {
   const c = (code || "").toUpperCase();
-  if (!/^[A-Z]{2}$/.test(c)) return "🌍";
+  if (!/^[A-Z]{2}$/.test(c)) return "";
   return String.fromCodePoint(...[...c].map((ch) => 0x1f1e6 + ch.charCodeAt(0) - 65));
 }
 

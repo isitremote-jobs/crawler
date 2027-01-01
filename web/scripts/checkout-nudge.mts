@@ -5,6 +5,7 @@
 // Env: ALERTS_SECRET and RESEND_API_KEY (without the key it is a dry run). Rows: public.checkout_starts, recorded by
 // components/BuyButton.tsx, and public.checkout_email_starts for people not signed in who filled the optional email box
 // (components/CheckoutEmail.tsx). Without either there is no address: Dodo sends none for an unpaid session.
+import { esc, mailButton, mailLink, mailShell, mailText } from "../lib/mail.ts";
 import { readFileSync } from "node:fs";
 import { PRICES, TRIAL_ON, type Plan } from "../lib/billing.ts";
 import type { Tier } from "../lib/tiers.ts";
@@ -50,7 +51,6 @@ const NAMES: Record<string, string> = {
   pro_pass: "pass",
   pro_yearly: "yearly membership",
 };
-const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 
 export function renderNudge(d: Pick<Due, "user_id" | "token" | "plan" | "tier">) {
   // Rows without an account (the optional email box) unsubscribe by their row token alone.
@@ -70,16 +70,12 @@ export function renderNudge(d: Pick<Due, "user_id" | "token" | "plan" | "tier">)
     `If you still want it, you can pick up where you left off here:`,
   ];
   const text = [...lines.slice(0, 2), "", lines[2], link, "", "Your free apply keys still refill every day either way.", "", `Stop these emails: ${unsub}`].join("\n");
-  const html = `<!doctype html><html><body style="margin:0;background:#f6f1ea;font-family:-apple-system,Segoe UI,sans-serif;color:#1d1a16">
-<div style="max-width:520px;margin:0 auto;padding:28px 20px;font-size:15px;line-height:1.55">
-<p style="margin:0 0 14px">${esc(lines[0])}</p>
-<p style="margin:0 0 14px">${esc(lines[1])}</p>
-<p style="margin:0 0 18px">${esc(lines[2])}</p>
-<p style="margin:0 0 22px"><a href="${esc(link)}" style="background:#E8502A;color:#fff;text-decoration:none;padding:11px 18px;border-radius:10px;display:inline-block;font-weight:600">Finish checkout</a></p>
-<p style="margin:0 0 14px;color:#6b6359">Your free apply keys still refill every day either way.</p>
-<p style="color:#8a8177;font-size:12px;margin-top:24px">You get this once because ${why}.
-<a href="${esc(unsub)}" style="color:#8a8177">Stop these emails</a></p>
-</div></body></html>`;
+  const html = mailShell({
+    preview: lines[0],
+    title: "Your checkout wasn't finished",
+    body: `<div style="height:10px"></div>${lines.map((l) => mailText(l)).join("\n")}<p style="margin:20px 0 22px">${mailButton(link, "Finish checkout")}</p>${mailText("Your free apply keys still refill every day either way.", true)}`,
+    foot: `You get this once because ${esc(why)}. ${mailLink(unsub, "Stop these emails")}`,
+  });
   return { subject, text, html, unsub };
 }
 

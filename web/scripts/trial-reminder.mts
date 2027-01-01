@@ -3,6 +3,7 @@
 // Dodo sends its own notice about 2 days before. Run daily by .github/workflows/alerts.yml:
 //   node --experimental-strip-types scripts/trial-reminder.mts [--dry-run]
 // Env: ALERTS_SECRET and RESEND_API_KEY (without the key it is a dry run). Rows: public.trial_reminder_queue.
+import { mailButton, mailShell, mailText } from "../lib/mail.ts";
 import { readFileSync } from "node:fs";
 import { BILLING_PORTAL } from "../lib/billing.ts";
 
@@ -36,7 +37,6 @@ async function rpc<T>(fn: string, args: Record<string, unknown>): Promise<T> {
   return (t ? JSON.parse(t) : null) as T;
 }
 
-const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 const money = (cents: number, currency: string) =>
   new Intl.NumberFormat("en-US", { style: "currency", currency, minimumFractionDigits: cents % 100 ? 2 : 0, maximumFractionDigits: cents % 100 ? 2 : 0 }).format(cents / 100);
 
@@ -52,14 +52,12 @@ export function renderReminder(d: Pick<Due, "email" | "renews_at" | "cents" | "c
   ];
   const last = "Trouble cancelling? Reply to this email and we'll do it for you.";
   const text = [lines[0], "", lines[1], "", lines[2], BILLING_PORTAL, "", last].join("\n");
-  const p = (s: string) => `<p style="margin:0 0 14px">${esc(s)}</p>`;
-  const html = `<!doctype html><html><body style="margin:0;background:#f6f1ea;font-family:-apple-system,Segoe UI,sans-serif;color:#1d1a16">
-<div style="max-width:520px;margin:0 auto;padding:28px 20px;font-size:15px;line-height:1.55">
-${lines.map(p).join("\n")}
-<p style="margin:0 0 22px"><a href="${esc(BILLING_PORTAL)}" style="background:#1d1a16;color:#fff;text-decoration:none;padding:11px 18px;border-radius:10px;display:inline-block;font-weight:600">Manage or cancel</a></p>
-${p(last)}
-<p style="color:#8a8177;font-size:12px;margin-top:24px">You get this once because you started a trial on isitremote.com.</p>
-</div></body></html>`;
+  const html = mailShell({
+    preview: lines[0],
+    title: `Your trial ends on ${date}`,
+    body: `<div style="height:10px"></div>${lines.map((l) => mailText(l)).join("\n")}<p style="margin:20px 0 22px">${mailButton(BILLING_PORTAL, "Manage or cancel", true)}</p>${mailText(last, true)}`,
+    foot: "You get this once because you started a trial on isitremote.com.",
+  });
   return { subject, text, html };
 }
 

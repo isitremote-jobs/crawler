@@ -6,7 +6,7 @@ import { sees29, testRuns } from "./priceTest.ts";
 import { tierOf, type Tier } from "./tiers.ts";
 
 export type { Tier };
-export type Plan = "pro_week" | "pro_weekly" | "pro_trial" | "pro_monthly" | "pro_quarterly" | "pro_pass" | "pro_yearly" | "featured" | "sponsor" | "home_week" | "home_month";
+export type Plan = "pro_week" | "pro_weekly" | "pro_trial" | "pro_monthly" | "pro_quarterly" | "pro_pass" | "pro_yearly" | "featured" | "sponsor" | "home_week" | "home_month" | "shortlist";
 
 const MODE = (process.env.NEXT_PUBLIC_DODO_MODE || "soon") as "soon" | "test" | "live";
 
@@ -56,18 +56,20 @@ const PRODUCTS: Record<Plan, Record<Tier, string>> = {
   // 27 Dec: the "Your app here" box at the top of the home page (lib/sponsors.ts, spot "home"), one-time, 7 or 30 days.
   home_week: { usd: process.env.NEXT_PUBLIC_DODO_HOME_WEEK || "", inr: "", t2: "", t3: "", us29: "" },
   home_month: { usd: process.env.NEXT_PUBLIC_DODO_HOME_MONTH || "", inr: "", t2: "", t3: "", us29: "" },
+  // 26 Dec: a list of 20 jobs made for one person (/shortlist), one-time. Off until the product id is set.
+  shortlist: { usd: process.env.NEXT_PUBLIC_DODO_SHORTLIST || "", inr: "", t2: "", t3: "", us29: "" },
 };
 
 // List prices per tier (lib/tiers.ts). Tier 1 keeps the full price. In every tier quarterly is about two months
 // and yearly about five months of that tier's monthly, as in Tier 1. Employer products (featured, sponsor) are USD only.
 export const PRICES: Record<Tier, Record<Plan, string>> = {
-  usd: { pro_week: "$3", pro_weekly: "$5", pro_trial: "$1", pro_monthly: "$15", pro_quarterly: "$29", pro_pass: "$29", pro_yearly: "$79", featured: "$49", sponsor: "$29", home_week: "$29", home_month: "$89" },
-  inr: { pro_week: "₹99", pro_weekly: "$5", pro_trial: "$1", pro_monthly: "₹399", pro_quarterly: "₹799", pro_pass: "₹799", pro_yearly: "₹1,999", featured: "$49", sponsor: "$29", home_week: "$29", home_month: "$89" },
-  t2: { pro_week: "$2", pro_weekly: "$5", pro_trial: "$1", pro_monthly: "$8", pro_quarterly: "$16", pro_pass: "$29", pro_yearly: "$42", featured: "$49", sponsor: "$29", home_week: "$29", home_month: "$89" },
-  t3: { pro_week: "$1.50", pro_weekly: "$5", pro_trial: "$1", pro_monthly: "$5", pro_quarterly: "$10", pro_pass: "$29", pro_yearly: "$25", featured: "$49", sponsor: "$29", home_week: "$29", home_month: "$89" },
+  usd: { pro_week: "$3", pro_weekly: "$5", pro_trial: "$1", pro_monthly: "$15", pro_quarterly: "$29", pro_pass: "$29", pro_yearly: "$79", featured: "$49", sponsor: "$29", home_week: "$29", home_month: "$89", shortlist: "$49" },
+  inr: { pro_week: "₹99", pro_weekly: "$5", pro_trial: "$1", pro_monthly: "₹399", pro_quarterly: "₹799", pro_pass: "₹799", pro_yearly: "₹1,999", featured: "$49", sponsor: "$29", home_week: "$29", home_month: "$89", shortlist: "$49" },
+  t2: { pro_week: "$2", pro_weekly: "$5", pro_trial: "$1", pro_monthly: "$8", pro_quarterly: "$16", pro_pass: "$29", pro_yearly: "$42", featured: "$49", sponsor: "$29", home_week: "$29", home_month: "$89", shortlist: "$49" },
+  t3: { pro_week: "$1.50", pro_weekly: "$5", pro_trial: "$1", pro_monthly: "$5", pro_quarterly: "$10", pro_pass: "$29", pro_yearly: "$25", featured: "$49", sponsor: "$29", home_week: "$29", home_month: "$89", shortlist: "$49" },
   // The price test. Yearly stays $79 for both groups, so only the monthly price differs; the 3-month plan is left out
   // (hasPlan), because it costs $29, the same as one month here.
-  us29: { pro_week: "$3", pro_weekly: "$5", pro_trial: "$1", pro_monthly: "$29", pro_quarterly: "$29", pro_pass: "$29", pro_yearly: "$79", featured: "$49", sponsor: "$29", home_week: "$29", home_month: "$89" },
+  us29: { pro_week: "$3", pro_weekly: "$5", pro_trial: "$1", pro_monthly: "$29", pro_quarterly: "$29", pro_pass: "$29", pro_yearly: "$79", featured: "$49", sponsor: "$29", home_week: "$29", home_month: "$89", shortlist: "$49" },
 };
 
 /** Products for businesses (featured jobs, sponsor spots): USD only, straight to Dodo, never a membership. */
@@ -215,18 +217,19 @@ export function billingMode() {
 /** Dodo hosted checkout URL, or null while the store isn't open. */
 export function checkoutUrl(
   plan: Plan,
-  opts: { origin: string; tier?: Tier; email?: string | null; userId?: string | null; checkoutId?: string | null },
+  opts: { origin: string; tier?: Tier; email?: string | null; userId?: string | null; checkoutId?: string | null; shortlistId?: string },
 ): string | null {
   if (MODE === "soon") return null;
   const product = productFor(plan, opts.tier ?? "usd");
   if (!product) return null;
   const host = MODE === "test" ? "test.checkout.dodopayments.com" : "checkout.dodopayments.com";
-  const q = new URLSearchParams({ quantity: "1", redirect_url: `${opts.origin}/thanks?plan=${plan}` });
+  const q = new URLSearchParams({ quantity: "1", redirect_url: opts.shortlistId ? `${opts.origin}/shortlist/list/${opts.shortlistId}` : `${opts.origin}/thanks?plan=${plan}` });
   if (opts.email) q.set("email", opts.email);
   if (opts.userId) q.set("metadata_user_id", opts.userId);
   // Comes back in the webhook, so a payment can be matched to the visit and source it started from.
   if (opts.checkoutId) q.set("metadata_checkout_id", opts.checkoutId);
-  if (FOUNDING.code && plan !== "pro_trial" && !isEmployerPlan(plan)) q.set("showDiscounts", "true");
+  if (opts.shortlistId) q.set("metadata_shortlist_id", opts.shortlistId);
+  if (FOUNDING.code && plan !== "pro_trial" && !isEmployerPlan(plan) && plan !== "shortlist") q.set("showDiscounts", "true");
   return `https://${host}/buy/${product}?${q.toString()}`;
 }
 
@@ -294,4 +297,13 @@ export function taxNote(plan: Plan, tier: Tier): string {
     return `${price} + 18% GST = ₹${total}`;
   }
   return "Plus tax";
+}
+
+/** The /shortlist order a paid Dodo event is for, or null. */
+export function paidShortlist(event: unknown): { id: string; payment: string } | null {
+  const e = event as { type?: string; data?: { payment_id?: string; metadata?: Record<string, string>; product_cart?: { product_id?: string }[] | null } } | null;
+  const id = e?.data?.metadata?.shortlist_id ?? "";
+  const ours = PRODUCTS.shortlist.usd;
+  if (e?.type !== "payment.succeeded" || !ours || !/^[0-9a-f-]{36}$/.test(id)) return null;
+  return e.data?.product_cart?.some((x) => x.product_id === ours) ? { id, payment: e.data.payment_id ?? "" } : null;
 }
