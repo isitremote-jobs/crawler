@@ -97,7 +97,7 @@ export function tierFor(country: string | null | undefined, cookies?: string | n
 }
 
 /** The product sold for a plan in a tier: the tier's own, else Tier 1's. */
-function productFor(plan: Plan, tier: Tier): string {
+export function productFor(plan: Plan, tier: Tier): string {
   if (plan === "pro_trial" && !TRIAL_ON) return "";
   // The trial renews at the Tier 1 monthly price, so it is never a fallback for a cheaper country.
   if (plan === "pro_trial" || plan === "pro_weekly") return PRODUCTS[plan][tier];

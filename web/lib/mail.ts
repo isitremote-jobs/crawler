@@ -57,3 +57,15 @@ export function mailMore(rest: { company: string; logo?: string | null }[], line
     firms.length ? `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:0 0 12px"><tr>${firms.map((f) => `<td style="padding-right:8px">${mailLogo(f.company, f.logo, 36)}</td>`).join("")}</tr></table>` : ""
   }<p style="font-size:15px;line-height:1.5;margin:0 0 14px">${esc(line)}</p>${mailButton(url, label)}</div>`;
 }
+
+/** Free accounts' emails: the jobs kept for members, as grey rows. Nothing about them is looked up, so the rows say
+ *  only how many there are (1 Jan 2027). */
+export function mailLocked(n: number, label: string, url: string, button: string): string {
+  const widths = [62, 48, 70, 55, 66, 44, 58];
+  const rows = Array.from({ length: n }, (_, i) => `<tr><td width="30" style="padding:7px 0 7px 16px"><div style="width:26px;height:26px;border-radius:7px;background:#ececf0;text-align:center;line-height:26px"><img src="${SITE}/email/lock.png" width="14" height="14" alt="" style="border:0;vertical-align:middle"></div></td>
+<td style="padding:7px 16px 7px 12px"><div style="height:9px;border-radius:5px;background:#e2e2e7;width:${widths[i % widths.length]}%;font-size:0;line-height:0">&nbsp;</div></td></tr>`).join("\n");
+  return `<div style="background:#f6f6f8;border-radius:14px;margin:20px 0 0;padding:16px 0 18px">
+<p style="font-size:15px;line-height:1.45;font-weight:600;margin:0 16px 8px">${esc(label)}</p>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse">${rows}</table>
+<div style="padding:12px 16px 0">${mailButton(url, button)}</div></div>`;
+}

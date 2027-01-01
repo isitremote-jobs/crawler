@@ -5,7 +5,7 @@
 // Env: NEXT_PUBLIC_SUPABASE_URL, NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY (from .env.production), ALERTS_SECRET,
 // RESEND_API_KEY (without it the run is a dry run), ALERTS_FROM (default "IsItRemote alerts <alerts@isitremote.com>"),
 // INGEST_URL + INGEST_SECRET (job search runs on Cloudflare D1 through ingest/worker.js since 18 Dec 2026).
-import { esc, mailButton, mailJobs, mailLink, mailMore, mailShell, mailText } from "../lib/mail.ts";
+import { esc, mailButton, mailJobs, mailLink, mailLocked, mailMore, mailShell, mailText } from "../lib/mail.ts";
 import { readFileSync } from "node:fs";
 import { cleanFilters, type Filters } from "../lib/filters.ts";
 import { countryShort, eligibility, eligibilityText } from "../lib/facts.ts";
@@ -28,7 +28,12 @@ const { checkoutUrl, PRICE_TEST, pricesFor, starterLabel, starterPlan, starterTe
 
 const SITE = "https://isitremote.com";
 const TODAY_URL = `${SITE}/today?utm_source=alert&utm_medium=email`;
-const MAX_JOBS = 6; // the rest wait on the site, behind the logos of the companies hiring (1 Jan 2027: was 10)
+// 1 Jan 2027 (the owner's call): members get 10 jobs. Free accounts get the 3 best and up to 7 locked rows above them;
+// the locked ones are only counted, never picked or looked up.
+const MAX_JOBS = 10;
+const FREE_JOBS = 3;
+/** How many locked rows a free account's email shows: never more than the new jobs there really are. */
+export const lockedCount = (found: number): number => Math.max(0, Math.min(found, MAX_JOBS) - FREE_JOBS);
 // Instant emails in one run. Resend's free plan sends 100 emails a day, shared with the daily alerts; what doesn't fit
 // goes out after the next crawl. Raise it with the Resend plan.
 const INSTANT_CAP = 8;
@@ -171,7 +176,7 @@ function moreLine(n: string, shown: number, rest: Row[]): string {
   return `${head}, from ${names.length === 1 ? names[0] : others > 0 ? `${names[0]}, ${names[1]} and ${others} other ${others === 1 ? "company" : "companies"}` : `${names[0]} and ${names[1]}`}.`;
 }
 
-/** `count`: how many new jobs there are in all ("37", "50+"); the email lists the first MAX_JOBS. */
+/** `count`: how many new jobs there are in all ("37", "50+"); the email lists `jobs`. */
 export function render(due: Pick<Due, "id" | "name" | "frequency" | "unsub_token">, f: Filters, jobs: Row[], more: boolean, free: Free | null = null, count?: string, rest: Row[] = []) {
   const unsub = `${SITE}/api/alerts/unsubscribe?id=${due.id}&t=${due.unsub_token}`;
   const line = (j: Row) => {
@@ -209,6 +214,10 @@ export function render(due: Pick<Due, "id" | "name" | "frequency" | "unsub_token
       ? `Applying to more than ${FREE_PER_DAY}? Get the apply link to every job. ${starterTerms(starter, tier)}`
       : `Applying to more than ${FREE_PER_DAY}? The 7-day pass gives you the apply link to every job for a week${passPrice ? ` for ${passPrice}` : ""}, paid once, no renewal.`
     : "";
+  const locked = free ? lockedCount(Number.parseInt(n, 10)) : 0;
+  const lockedLine = `${locked} more new ${locked === 1 ? "job" : "jobs"} for members`;
+  const allUrl = `${SITE}/?${new URLSearchParams(f as Record<string, string>)}`;
+  const unlockUrl = `${SITE}/unlock?utm_source=alert&utm_medium=email&utm_campaign=locked`;
   const pitchUrl = noPrice ? `${SITE}/unlock?utm_source=alert&utm_medium=email` : buy ?? `${SITE}/pricing?utm_source=alert&utm_medium=email`;
   // 27 Dec: the daily email links to "Your jobs today" (app/today): the best of the last day across all their alerts.
   const daily = due.frequency === "daily";
@@ -218,6 +227,7 @@ export function render(due: Pick<Due, "id" | "name" | "frequency" | "unsub_token
   const text = [
     intro,
     "",
+    ...(locked ? [`${lockedLine}: ${unlockUrl}`, ""] : []),
     ...items.flatMap((i) => [`${i.title}`, `${i.sub}`, i.url, ""]),
     more ? `More: ${SITE}/?${new URLSearchParams(f as Record<string, string>)}` : "",
     ...(daily ? [`Your best new jobs today, with a fit score: ${TODAY_URL}`] : []),
@@ -231,13 +241,15 @@ export function render(due: Pick<Due, "id" | "name" | "frequency" | "unsub_token
   const every = [...jobs, ...rest];
   const remote = f.wp === "remote" || f.from ? 0 : every.filter((j) => j.workplace === 3).length;
   const pays = every.filter((j) => salaryText(j)).length;
-  const facts = [remote ? `${remote} remote` : "", pays ? `${pays} with pay shown` : ""].filter(Boolean).join(" and ");
+  const facts = locked ? "" : [remote ? `${remote} remote` : "", pays ? `${pays} with pay shown` : ""].filter(Boolean).join(" and ");
   const html = mailShell({
     preview: items.slice(0, 3).map((i) => shortTitle(i.title)).join(", "),
     title: subject.replace(/\. Apply early$/, ""),
     body: `<p style="font-size:15px;line-height:1.5;color:#66666e;margin:0">${esc(facts && every.length > 1 ? `Including ${facts}. New since your last email.` : "New since your last email.")}</p>
+${locked ? `${mailLocked(locked, lockedLine, unlockUrl, `Get all ${locked + jobs.length} by email`)}
+<p style="font-size:15px;font-weight:600;margin:28px 0 -6px">${jobs.length} picked for you, free</p>` : ""}
 ${mailJobs(items.map((i, k) => ({ url: i.url, title: shortTitle(i.title), company: jobs[k].company, logo: jobs[k].logo_url, sub: [jobs[k].company, i.where, i.pay ? "" : foundAgo(jobs[k].first_seen)].filter(Boolean).join(" · "), pay: i.pay, tag: i.pay ? foundAgo(jobs[k].first_seen) : "" })))}
-${more ? mailMore(rest.map((x) => ({ company: x.company, logo: x.logo_url })), moreLine(n, jobs.length, rest), `${SITE}/?${new URLSearchParams(f as Record<string, string>)}`, `See all ${n} jobs`) : ""}
+${more && free ? `<p style="margin:6px 0 0;padding-top:18px;border-top:1px solid #e9e9ec;font-size:15px">${mailLink(allUrl, `Search all ${n} on the site`, "#111113")}</p>` : more ? mailMore(rest.map((x) => ({ company: x.company, logo: x.logo_url })), moreLine(n, jobs.length, rest), `${SITE}/?${new URLSearchParams(f as Record<string, string>)}`, `See all ${n} jobs`) : ""}
 ${daily ? `<p style="margin:20px 0 0;font-size:15px">${mailLink(TODAY_URL, "Your best new jobs today, with a fit score", "#111113")}</p>` : ""}
 ${freeLine && !pitchLine ? `<p style="color:#66666e;font-size:14px;margin:20px 0 0">${esc(freeLine)}</p>` : ""}
 ${pitchLine
@@ -304,7 +316,8 @@ async function main() {
       const free = d.member === false ? { pitch: d.pitched === false, email: d.email, userId: d.user_id } : null;
       const capped = res.has_more && fresh.length === res.rows.length; // the search stopped at 50: there are more
       const best = spread(bestFirst(fresh, f));
-      const mail = render(d, f, best.slice(0, MAX_JOBS), fresh.length > MAX_JOBS || res.has_more, free, `${fresh.length}${capped ? "+" : ""}`, best.slice(MAX_JOBS));
+      const max = free ? FREE_JOBS : MAX_JOBS;
+      const mail = render(d, f, best.slice(0, max), fresh.length > max || res.has_more, free, `${fresh.length}${capped ? "+" : ""}`, free ? [] : best.slice(max));
       if (DRY) console.log(`[dry] #${d.id} ${fresh.length} jobs${mail.pitched ? " + 7-day pass" : ""} → ${mail.subject}`);
       else {
         await send(d.email, mail);
