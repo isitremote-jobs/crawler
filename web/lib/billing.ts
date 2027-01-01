@@ -174,6 +174,13 @@ export function isOurEvent(event: unknown, ids: string[] = ourProductIds()): boo
   return data.product_id == null && typeof data.subscription_id === "string" && data.brand_id === BRAND_ID;
 }
 
+/** A refund names only its payment, no product or brand, so the site can't tell whose it is. The database can
+ *  (billing_event): it keeps a refund only when the payment is one of ours. */
+export function isRefundEvent(event: unknown): boolean {
+  const e = event as { type?: unknown; data?: { payment_id?: unknown } } | null;
+  return typeof e?.type === "string" && e.type.startsWith("refund.") && typeof e.data?.payment_id === "string";
+}
+
 /** The event as we store it. Dodo sends "product_cart": null with subscription payments, and the database function reads
  *  the cart as a list, so a null would fail there (and Dodo would retry for days). No cart at all is fine. */
 export function eventToStore(event: unknown): unknown {

@@ -7,8 +7,8 @@
 // INGEST_URL + INGEST_SECRET (job search runs on Cloudflare D1 through ingest/worker.js since 18 Dec 2026).
 import { readFileSync } from "node:fs";
 import { cleanFilters, type Filters } from "../lib/filters.ts";
-import { countryShort, eligibilityText } from "../lib/facts.ts";
-import { jobPath, salaryText } from "../lib/format.ts";
+import { countryShort, eligibility, eligibilityText } from "../lib/facts.ts";
+import { jobPath, realPay, salaryText } from "../lib/format.ts";
 import { searchArgs } from "../lib/searchArgs.ts";
 import { tierOf } from "../lib/tiers.ts";
 import { ACCOUNT_KEYS as FREE_PER_DAY } from "../lib/keys.ts"; // alert emails go to free accounts (23 Dec: 2 a day)
@@ -67,6 +67,23 @@ export function pickDue<T extends Pick<Due, "frequency" | "last_sent_at" | "memb
  *  is new to someone last emailed at 09:45. */
 export const newSince = <T extends Pick<Row, "posted" | "first_seen">>(rows: T[], since: string): T[] =>
   rows.filter((r) => Date.parse(r.first_seen ?? r.posted) > Date.parse(since));
+
+/** The order jobs stand in the email (1 Jan 2027: newest first put a director's job in a small town on top). Remote ones
+ *  the reader can take come first when the alert covers a whole country, then pay shown, then levels most people can
+ *  apply to. Ties stay newest first. */
+export function bestFirst<T extends Row & { country?: string | null; level?: number | null }>(rows: T[], f: Filters): T[] {
+  const score = (r: T) => {
+    let n = realPay(r) ? 2 : 0;
+    if (f.near && !f.wp && r.workplace === 3 && eligibility({ ...r, country: r.country ?? null }, f.near) === "yes") n += 4;
+    if (!f.level && r.level != null && r.level >= 5) n -= 3;
+    return n;
+  };
+  return rows.map((r, i) => ({ r, i, n: score(r) })).sort((a, b) => b.n - a.n || a.i - b.i).map((x) => x.r);
+}
+
+/** "12 new Customer support jobs", not "12 new jobs for Customer support jobs". */
+const named = (n: string, name: string) =>
+  /\bjobs?\b/i.test(name) ? `${n} new ${n === "1" ? name.replace(/\bjobs\b/i, "job") : name}` : `${n} new ${n === "1" ? "job" : "jobs"} for ${name}`;
 
 function env(name: string): string {
   if (process.env[name]) return process.env[name]!;
@@ -135,7 +152,7 @@ export function render(due: Pick<Due, "id" | "name" | "frequency" | "unsub_token
   const where = place(f);
   // 20 Dec: "12 new jobs open to Malaysia today" says what's inside better than the alert's long name.
   const subject = (instant
-    ? `${n} new ${noun} for ${due.name}. Apply early`
+    ? `${named(n, due.name)}. Apply early`
     : where
       ? `${n} new ${noun} ${where.phrase} ${due.frequency === "weekly" ? "this week" : "today"}`
       : `${n} new ${noun}: ${due.name}`).slice(0, 120);
@@ -258,7 +275,7 @@ async function main() {
       // Free accounts (member === false) see their free applies; the pass is pitched in the first email only.
       const free = d.member === false ? { pitch: d.pitched === false, email: d.email, userId: d.user_id } : null;
       const capped = res.has_more && fresh.length === res.rows.length; // the search stopped at 50: there are more
-      const mail = render(d, f, fresh.slice(0, MAX_JOBS), fresh.length > MAX_JOBS || res.has_more, free, `${fresh.length}${capped ? "+" : ""}`);
+      const mail = render(d, f, bestFirst(fresh, f).slice(0, MAX_JOBS), fresh.length > MAX_JOBS || res.has_more, free, `${fresh.length}${capped ? "+" : ""}`);
       if (DRY) console.log(`[dry] #${d.id} ${fresh.length} jobs${mail.pitched ? " + 7-day pass" : ""} → ${mail.subject}`);
       else {
         await send(d.email, mail);
