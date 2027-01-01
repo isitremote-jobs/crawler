@@ -30,12 +30,29 @@ export function limitOf(argv: string[]): number {
   return Number.isFinite(n) && n >= 1 ? Math.min(n, DAILY_LIMIT) : DAILY_LIMIT;
 }
 
+/** The sitemap's text. The site answers 503 for a moment now and then (29 Dec, 1 Jan), which failed the whole day's run,
+ *  so a server error or a dropped connection is tried again after each wait. Any other answer fails at once. */
+export async function readSitemap(url: string, waits = [10_000, 30_000, 60_000], get: typeof fetch = fetch): Promise<string> {
+  for (let i = 0; ; i++) {
+    let why: string;
+    try {
+      const res = await get(url, { headers: { "user-agent": "isitremote-indexing" }, signal: AbortSignal.timeout(30_000) });
+      if (res.ok) return await res.text();
+      why = `sitemap answered ${res.status}`;
+      if (res.status < 500 && res.status !== 429) i = waits.length;
+    } catch (e) {
+      why = `sitemap: ${(e as Error).message}`;
+    }
+    if (i >= waits.length) throw new Error(why);
+    console.log(`${why}, trying again in ${waits[i] / 1000}s`);
+    await new Promise((r) => setTimeout(r, waits[i]));
+  }
+}
+
 async function main() {
   const dry = process.argv.includes("--dry-run");
   const limit = limitOf(process.argv);
-  const res = await fetch(`${SITE}/sitemap/1.xml`, { headers: { "user-agent": "isitremote-indexing" } });
-  if (!res.ok) throw new Error(`sitemap answered ${res.status}`);
-  const urls = jobUrls(await res.text(), limit);
+  const urls = jobUrls(await readSitemap(`${SITE}/sitemap/jobs-1.xml`), limit);
   if (!urls.length) throw new Error("no job addresses in the sitemap");
   if (dry) {
     console.log(`[dry] would send ${urls.length} job pages, first ${urls[0]}`);
