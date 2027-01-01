@@ -34,8 +34,11 @@ const INSTANT_CAP = 8;
 // 30 Dec 2026: alerts stop once this many of the day's 100 free emails are used, so sign-in emails always have room (a
 // failed one is a lost sign-up). The count resets at 00:00 UTC; people left out come first the next day.
 const DAY_CAP = 65;
+// Members pay for theirs (1 Jan 2027: the daily run had used 65 by morning, so only one member an hour got an email).
+const MEMBER_DAY_CAP = 85;
 /** Only the free plan reports a daily count; on a paid plan the header is missing and nothing is held back. */
-export const quotaReached = (used: string | null): boolean => used !== null && used !== "" && Number.parseInt(used, 10) >= DAY_CAP;
+export const quotaReached = (used: string | null, instant = false): boolean =>
+  used !== null && used !== "" && Number.parseInt(used, 10) >= (instant ? MEMBER_DAY_CAP : DAY_CAP);
 
 // member and pitched come from alert_queue since 20 Dec; an older queue leaves them out, and then nothing is pitched.
 type Due = {
@@ -254,7 +257,7 @@ async function main() {
       console.log(`::warning::instant alerts reached the limit of ${INSTANT_CAP} emails a run; the rest wait for the next check`);
       break;
     }
-    if (quotaReached(usedToday)) {
+    if (quotaReached(usedToday, instant)) {
       console.log(`::warning::${usedToday} emails used today: alerts stop here so sign-in emails have room; the rest go first tomorrow`);
       break;
     }
