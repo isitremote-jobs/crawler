@@ -75,6 +75,9 @@ LANE_MINUTES = {"workday": 150}
 # 2 Jan 2027: every Workday data center is its own lane, reading this many sites at once. In one shared lane the sites
 # waiting for a paused data center held all the slots, and the others stood still for hours.
 PER_DATA_CENTER = 2
+# A site already being read when the lane's time is up may take this much longer, then it is dropped until its next turn
+# (2 Jan 2027: one site took 45 minutes more on a data center that kept refusing; the whole job must end in 300).
+OVERTIME_MINUTES = 45
 # Big US employers on Workday, crawled first: FIRST_TURNS of every FIRST_TURNS + 1 turns in a data center are theirs.
 WORKDAY_FIRST = frozenset(
     f"workday:{line.strip()}" for line in (Path(__file__).parent / "workday_first.txt").read_text().splitlines()
@@ -464,6 +467,7 @@ class Stats:
             "requeued_429": self.requeued, "carried_over_429": self.carried_over,
             "not_reached_in_time": dict(self.skipped_time),
             "http_429": dict(http.rate_limited),
+            "workday_first_refusal": {h: v for h, v in sorted(http.first_refusal.items()) if h.startswith("workday-")},
             "workday_answers": {h: n for h, n in sorted(http.answered.items()) if h.startswith("workday-")},
             "crawled": sum(self.jobs.values()), "remote": sum(self.remote.values()), "stored": self.stored,
             "not_sent": self.skipped_onsite, "dropped_by_db": self.dropped, "new": self.new,
@@ -642,7 +646,14 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
             if budget and time.monotonic() - t0 > budget * 60:
                 st.skipped_time[ats] += 1
                 return
-            await crawl_board(b, http, ing, st, args.aggregator_pages, keep, defer)
+            work = crawl_board(b, http, ing, st, args.aggregator_pages, keep, defer)
+            if not budget:
+                await work
+                return
+            try:
+                await asyncio.wait_for(work, (budget + OVERTIME_MINUTES) * 60 - (time.monotonic() - t0))
+            except TimeoutError:
+                st.skipped_time[ats] += 1
         if ats == "workday":
             centers: dict[str, list[Board]] = defaultdict(list)
             for b in items:

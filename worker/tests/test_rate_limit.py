@@ -170,3 +170,23 @@ def test_host_that_keeps_refusing_gets_longer_pauses_and_one_answer_resets_them(
         await http.close()
 
     asyncio.run(go())
+
+
+def test_first_refusal_of_a_host_is_kept_for_the_run_log(monkeypatch):
+    async def instant(_s):
+        return None
+    monkeypatch.setattr(asyncio, "sleep", instant)
+    n = []
+
+    def handler(req):
+        n.append(1)
+        return httpx.Response(429, headers={"Retry-After": str(3600 * len(n))}) if len(n) in (2, 3) else httpx.Response(200, json={})
+
+    async def go():
+        http = client(handler)
+        for _ in range(2):
+            await http.get_json("https://api.lever.co/v0/postings/x")
+        assert http.first_refusal == {"api.lever.co": {"after_answers": 1, "retry_after": "7200"}}
+        await http.close()
+
+    asyncio.run(go())

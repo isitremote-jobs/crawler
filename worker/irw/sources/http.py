@@ -72,6 +72,8 @@ class HttpClient:
         self.rate_limited: dict[str, int] = defaultdict(int)  # 429 responses per host
         self._refusals: dict[str, int] = defaultdict(int)  # pauses in a row without an answer in between
         self.answered: dict[str, int] = defaultdict(int)  # successful responses per host
+        # The first refusal of each host: answers it gave before, and the Retry-After it sent (uncapped), for the run log.
+        self.first_refusal: dict[str, dict[str, Any]] = {}
         self._last_request_at: dict[str, float] = defaultdict(float)
         self._host_locks: dict[str, asyncio.Lock] = {}
         self._map_lock = asyncio.Lock()
@@ -190,6 +192,8 @@ class HttpClient:
                 if status in _RETRY_AFTER_STATUSES:
                     retry_after = retry_after_seconds(response.headers.get("Retry-After"))
                 if status == 429:
+                    self.first_refusal.setdefault(
+                        host, {"after_answers": self.answered[host], "retry_after": response.headers.get("Retry-After")})
                     self._on_429(host, retry_after)
                     if host in self.fail_fast_429:
                         raise last_error
