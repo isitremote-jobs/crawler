@@ -23,6 +23,7 @@ import zlib
 from collections import Counter, defaultdict
 from concurrent.futures import ProcessPoolExecutor
 from datetime import UTC, datetime, timedelta
+from itertools import islice
 from pathlib import Path
 from typing import Any
 
@@ -45,7 +46,7 @@ WP_CODE = {"unknown": 0, "onsite": 1, "hybrid": 2, "remote": 3}
 CHUNK = 500  # jobs per RPC call: keeps each call well under PostgREST's statement timeout
 # Boards on one shared API host get a few workers; per-subdomain ATSes get more (pacing is per host anyway).
 SHARED_HOST = {"greenhouse": 6, "lever": 3, "ashby": 6, "workable": 6, "smartrecruiters": 4, "rippling": 4,
-               "workday": 20, "amazon": 1}
+               "amazon": 1}
 PER_SUBDOMAIN = 10
 # Measured: Workable and Personio answer 429 at ~4 req/s; Personio limits across all *.jobs.personio.de boards.
 HOST_GROUPS = {"jobs.personio.de": "personio", "jobs.personio.com": "personio"}
@@ -58,7 +59,8 @@ HOST_INTERVALS = {
     "boards-api.greenhouse.io": 0.12, "api.ashbyhq.com": 0.15, "apply.workable.com": 1.1, "api.lever.co": 0.25, "api.eu.lever.co": 0.25,
     "api.smartrecruiters.com": 0.2, "api.rippling.com": 0.2, "himalayas.app": 1.0, "remoteok.com": 1.0,
     "www.amazon.jobs": 0.5,
-    **{f"workday-{dc}": 0.6 for dc in WORKDAY_DCS}, "workday-wd1": 1.0,  # wd1 refused at 2 req/s (20 Dec)
+    # 2 Jan 2027: 2 s, was 0.6-1.0. At the old pace wd1 alone refused 706 times in one crawl, and each refusal pauses it.
+    **{f"workday-{dc}": 2.0 for dc in WORKDAY_DCS},
 }
 # Workable's widget API rate-limits hard (429 even at ~1.6 req/s), so its ~3.4k boards are split into slices
 # and one slice is crawled per day: every Workable board is refreshed every ROTATE["workable"] days.
@@ -70,6 +72,14 @@ NOT_HOT = frozenset({"workday", "amazon"})
 # Paced per data center, the Workday lane is the slowest; after this many minutes it starts no new site, so the whole
 # crawl stays inside the job's 300 minutes. Sites not reached wait for their next turn (every other day).
 LANE_MINUTES = {"workday": 150}
+# 2 Jan 2027: every Workday data center is its own lane, reading this many sites at once. In one shared lane the sites
+# waiting for a paused data center held all the slots, and the others stood still for hours.
+PER_DATA_CENTER = 2
+# Big US employers on Workday, crawled first: FIRST_TURNS of every FIRST_TURNS + 1 turns in a data center are theirs.
+WORKDAY_FIRST = frozenset(
+    f"workday:{line.strip()}" for line in (Path(__file__).parent / "workday_first.txt").read_text().splitlines()
+    if line.strip() and not line.startswith("#"))
+FIRST_TURNS = 3
 # Hosts where a 429 is not retried on the spot (that burned 4 attempts + ~30 s of backoff per board): the host
 # pauses, slows down (sources/http.py), and the board goes to the back of its lane for one more try. A board still
 # refused is recorded as busy ("HTTP 429", never counted as dead) and crawled first tomorrow, whatever its slice.
@@ -278,15 +288,37 @@ def rotate(boards: list[Board], day: int, busy: set[str] | frozenset[str] = froz
     return carried + [b for b in boards if today(b) and b.key not in keys]
 
 
+def data_center(b: Board) -> str:
+    """The Workday data center a board is paced under ("wd5"); "" for any other ats."""
+    m = re.search(r"\.(wd\d+)\.myworkdayjobs\.com", b.api_url) if b.ats == "workday" else None
+    return m.group(1) if m else ""
+
+
+def take_turns(first: list[Board], rest: list[Board]) -> list[Board]:
+    """FIRST_TURNS of ``first``, then one of ``rest``, and so on, so neither list can keep the other from being read."""
+    out: list[Board] = []
+    a, b = iter(first), iter(rest)
+    while True:
+        part = [*islice(a, FIRST_TURNS), *islice(b, 1)]
+        if not part:
+            return out
+        out += part
+
+
 def oldest_first(boards: list[Board], day: int, last_read: dict[str, str]) -> list[Board]:
     """Like ``rotate``, but an ats with a time limit (LANE_MINUTES) takes its longest-unread boards instead of a fixed
-    slice: 1/ROTATE of them, never-read ones first. 24 Dec 2026: the Workday lane ran out of time every day and its
-    fixed order skipped the same 421 sites (101k jobs) for four days. Other ats keep their slice and order."""
+    slice, never-read ones first. 24 Dec 2026: the Workday lane ran out of time every day and its fixed order meant the
+    same sites were always the ones left out. 2 Jan 2027: longest-unread alone gave a site with 100 jobs the same turn
+    as CVS or Target, so the WORKDAY_FIRST sites are all in every day's list and take turns with 1/ROTATE of the rest,
+    data center by data center."""
     timed = [a for a in LANE_MINUTES if a in ROTATE]
     out = [b for b in rotate(boards, day) if b.ats not in timed]
     for ats in timed:
         mine = sorted((b for b in boards if b.ats == ats), key=lambda b: last_read.get(b.key, ""))
-        out += mine[: -(-len(mine) // ROTATE[ats])]
+        for dc in sorted({data_center(b) for b in mine}):
+            here = [b for b in mine if data_center(b) == dc]
+            rest = [b for b in here if b.key not in WORKDAY_FIRST]
+            out += take_turns([b for b in here if b.key in WORKDAY_FIRST], rest[: -(-len(rest) // ROTATE[ats])])
     return out
 
 
@@ -432,6 +464,7 @@ class Stats:
             "requeued_429": self.requeued, "carried_over_429": self.carried_over,
             "not_reached_in_time": dict(self.skipped_time),
             "http_429": dict(http.rate_limited),
+            "workday_answers": {h: n for h, n in sorted(http.answered.items()) if h.startswith("workday-")},
             "crawled": sum(self.jobs.values()), "remote": sum(self.remote.values()), "stored": self.stored,
             "not_sent": self.skipped_onsite, "dropped_by_db": self.dropped, "new": self.new,
             "closed": self.closed, "skipped_dupes": self.dupes, "requests": http.request_count,
@@ -603,13 +636,19 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
         by_ats[b.ats].append(b)
 
     async def lane(ats: str, items: list[Board]) -> None:
-        budget = LANE_MINUTES.get(ats)
+        budget = (args.lane_minutes or LANE_MINUTES[ats]) if ats in LANE_MINUTES else None
 
         async def crawl(b: Board, defer: list[Board] | None) -> None:
             if budget and time.monotonic() - t0 > budget * 60:
                 st.skipped_time[ats] += 1
                 return
             await crawl_board(b, http, ing, st, args.aggregator_pages, keep, defer)
+        if ats == "workday":
+            centers: dict[str, list[Board]] = defaultdict(list)
+            for b in items:
+                centers[data_center(b)].append(b)
+            await asyncio.gather(*(run_lane(part, crawl, PER_DATA_CENTER, requeue=True) for part in centers.values()))
+            return
         await run_lane(items, crawl, SHARED_HOST.get(ats, PER_SUBDOMAIN), requeue=ats in REQUEUE_ATS)
 
     ticker = asyncio.create_task(progress())
@@ -653,6 +692,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--no-db-seeds", action="store_true", help="crawl only the seed CSV, not board_seeds")
     ap.add_argument("--no-skip", action="store_true", help="also crawl boards that keep failing (404 etc.)")
     ap.add_argument("--hot", type=int, default=0, help="quick run: only the N boards with the most jobs, no rotation")
+    ap.add_argument("--lane-minutes", type=int, default=0, help="short trial: the timed lanes (Workday) start no new site after this many minutes")
     ap.add_argument("--max-board-jobs", type=int, default=0, help="skip seed boards listing more jobs than this")
     ap.add_argument("--keep", default="remote,hybrid,onsite",  # 19 Dec: all three back on paid D1 (dropped 15/18 Dec on free Supabase)
                     help="workplaces to send (comma list of remote,hybrid,onsite,unknown). ingest_batch itself decides "

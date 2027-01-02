@@ -128,3 +128,45 @@ def test_timed_lane_takes_its_longest_unread_boards_not_a_fixed_slice():
     # read today, they go to the back tomorrow, so the other sites get their turn
     last.update({f"workday:{s}": "2026-12-30T00:00:00Z" for s in picked})
     assert [b.slug for b in crawl.oldest_first(wd, 6, last) if b.ats == "workday"][:3] == ["s4", "s5", "s6"]
+
+
+def workday_site(slug: str, dc: str = "wd1") -> Board:
+    return Board(ats="workday", slug=slug, company=slug, api_url=f"https://x.{dc}.myworkdayjobs.com/wday/cxs/x/y/jobs", board_url="")
+
+
+def test_big_us_workday_sites_get_three_of_four_turns_in_every_data_center(monkeypatch):
+    big = [workday_site(f"big{i}-{dc}", dc) for dc in ("wd1", "wd5") for i in range(6)]
+    small = [workday_site(f"small{i}-{dc}", dc) for dc in ("wd1", "wd5") for i in range(6, 12)]
+    monkeypatch.setattr(crawl, "WORKDAY_FIRST", frozenset(b.key for b in big))
+    got = crawl.oldest_first(small + big, 5, {})
+    for dc in ("wd1", "wd5"):
+        mine = [b.slug[:3] for b in got if crawl.data_center(b) == dc]
+        assert mine[:8] == ["big", "big", "big", "sma", "big", "big", "big", "sma"]
+    assert sum(b in big for b in got) == 12 and sum(b in small for b in got) == 6  # every big one, half of the rest
+    # a big site read yesterday goes behind the ones not read since
+    last = {b.key: "2027-01-01T00:00:00Z" for b in big[:2]} | {b.key: "2026-12-25T00:00:00Z" for b in big[2:]}
+    assert [b.slug[:4] for b in crawl.oldest_first(big[:6], 5, last)] == ["big2", "big3", "big4", "big5", "big0", "big1"]
+
+
+def test_every_first_site_is_a_known_workday_board():
+    known = {b.key for b in crawl.load_boards(crawl.OWN_SEEDS / "workday.csv", None)}
+    assert len(crawl.WORKDAY_FIRST) > 100 and crawl.WORKDAY_FIRST <= known
+
+
+def test_host_that_keeps_refusing_gets_longer_pauses_and_one_answer_resets_them():
+    async def go():
+        http = client(lambda req: httpx.Response(200))
+        now = asyncio.get_running_loop().time
+        pauses = []
+        for _ in range(5):
+            http._on_429("h", None)
+            http._on_429("h", None)  # a second request already on its way: same pause, not a longer one
+            pauses.append(round(http._cooldown_until["h"] - now()))
+            http._cooldown_until["h"] = 0
+        assert pauses == [30, 60, 120, 240, 240]
+        http._on_success("h")
+        http._on_429("h", None)
+        assert round(http._cooldown_until["h"] - now()) == 30 and http.answered["h"] == 1
+        await http.close()
+
+    asyncio.run(go())

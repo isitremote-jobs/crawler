@@ -18,6 +18,8 @@ _RETRY_AFTER_STATUSES = (429, 503)
 # Adaptive pacing on 429: the whole host pauses (Retry-After, else COOLDOWN_S) and its interval grows by
 # SLOWDOWN up to MAX_SLOWDOWN x the configured one; each success eases it back by RELAX towards the configured one.
 COOLDOWN_S = 30.0
+# A host that still refuses right after its pause gets a pause twice as long, up to this; one answer resets it.
+MAX_COOLDOWN_S = 240.0
 SLOWDOWN = 1.5
 MAX_SLOWDOWN = 4.0
 RELAX = 0.97
@@ -68,6 +70,8 @@ class HttpClient:
         self._base_intervals = dict(self.host_intervals)
         self._cooldown_until: dict[str, float] = defaultdict(float)
         self.rate_limited: dict[str, int] = defaultdict(int)  # 429 responses per host
+        self._refusals: dict[str, int] = defaultdict(int)  # pauses in a row without an answer in between
+        self.answered: dict[str, int] = defaultdict(int)  # successful responses per host
         self._last_request_at: dict[str, float] = defaultdict(float)
         self._host_locks: dict[str, asyncio.Lock] = {}
         self._map_lock = asyncio.Lock()
@@ -129,12 +133,18 @@ class HttpClient:
         """Slow the whole host down, not just this request: pause it and widen its interval."""
         self.rate_limited[host] += 1
         loop = asyncio.get_running_loop()
-        self._cooldown_until[host] = max(self._cooldown_until[host], loop.time() + (retry_after or COOLDOWN_S))
+        now = loop.time()
+        if now >= self._cooldown_until[host]:  # requests already on their way when the pause began don't count again
+            self._refusals[host] += 1
+        pause = min(COOLDOWN_S * 2 ** (max(self._refusals[host], 1) - 1), MAX_COOLDOWN_S)
+        self._cooldown_until[host] = max(self._cooldown_until[host], now + (retry_after or pause))
         base = self._base_intervals.get(host, self.min_interval_seconds)
         current = self.host_intervals.get(host, base)
         self.host_intervals[host] = min(current * SLOWDOWN, base * MAX_SLOWDOWN)
 
     def _on_success(self, host: str) -> None:
+        self.answered[host] += 1
+        self._refusals[host] = 0
         base = self._base_intervals.get(host, self.min_interval_seconds)
         current = self.host_intervals.get(host, base)
         if current > base:
